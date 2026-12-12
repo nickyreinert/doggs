@@ -1,9 +1,9 @@
-// "Neu klassifizieren": choose a subset of documents, see count and cost estimate, confirm, then run Claude only for them.
+// "Re-classify selected": choose a subset of documents, see count and cost estimate, confirm, then run Claude only for them.
 // Filtering and id validation happen on the server (/api/reclassify/*); this file only holds the selection.
 (() => {
   const el = id => document.getElementById(id);
   const sel = { ids: [], chosen: new Set(), estimateUsd: null, estimateTokens: null, model: '', confirming: false, running: false, timer: null, poll: null };
-  const fmtUsd = v => v == null ? 'unbekannt' : (v < 0.01 && v > 0 ? '< 0,01' : v.toFixed(2).replace('.', ',')) + ' USD';
+  const fmtUsd = v => v == null ? t('rcUnknown') : (v < 0.01 && v > 0 ? '< 0.01' : v.toFixed(2)) + ' USD';
   const headers = { 'Content-Type': 'application/json' };
 
   function filterQuery() {
@@ -19,15 +19,15 @@
   function render() {
     const total = sel.ids.length, n = sel.chosen.size, all = el('reclassifyAll');
     all.checked = total > 0 && n === total; all.indeterminate = n > 0 && n < total; all.disabled = !total || sel.running;
-    el('reclassifyAllLabel').textContent = total ? `Alle ${total} Dokumente auswählen` : 'Keine Dokumente gefunden';
-    el('reclassifySummary').textContent = n ? `${n} Dokumente ausgewählt · geschätzte Kosten höchstens ${fmtUsd(sel.estimateUsd)}${sel.model ? ` (Modell ${sel.model})` : ''}${sel.remaining == null ? '' : ` · Rest-Budget heute ca. ${Number(sel.remaining).toFixed(2)} EUR (lokale Schätzung, die Claude-CLI zeigt das echte Kontingent nicht an)`}` : '';
+    el('reclassifyAllLabel').textContent = t('rcAllLabel', { total });
+    el('reclassifySummary').textContent = n ? t('rcSummary', { n, cost: fmtUsd(sel.estimateUsd), model: sel.model, remaining: sel.remaining == null ? null : Number(sel.remaining).toFixed(2) }) : '';
     el('reclassifyRun').disabled = !n || sel.running;
-    el('reclassifyRun').textContent = sel.confirming ? 'Ja, jetzt starten' : 'Neu klassifizieren';
+    el('reclassifyRun').textContent = t(sel.confirming ? 'rcRunConfirm' : 'rcRun');
     const confirm = el('reclassifyConfirmText');
     confirm.hidden = !sel.confirming;
-    confirm.textContent = `${n} Dokumente jetzt mit Claude neu klassifizieren? Geschätzte Kosten höchstens ${fmtUsd(sel.estimateUsd)}. Das lokale Tagesbudget gilt nur für automatische Läufe; diese manuelle Aktion läuft zu jeder Zeit. Originaldateien werden nicht gelöscht; schlägt ein Dokument fehl, bleiben seine alten Ergebnisse erhalten.`;
+    confirm.textContent = t('rcConfirmText', { n, cost: fmtUsd(sel.estimateUsd) });
     el('reclassifyStop').hidden = !sel.running;
-    el('reclassifyCancel').textContent = sel.confirming ? 'Zurück' : 'Schließen';
+    el('reclassifyCancel').textContent = t(sel.confirming ? 'rcBack' : 'rcClose');
     document.querySelectorAll('#reclassifyList input').forEach(box => { box.checked = sel.chosen.has(box.dataset.id); box.disabled = sel.running; });
   }
 
@@ -47,7 +47,7 @@
   }
 
   async function load() {
-    el('reclassifyProgress').textContent = 'Suche …';
+    el('reclassifyProgress').textContent = t('rcSearching');
     const d = await (await fetch('/api/reclassify/candidates?' + filterQuery())).json();
     sel.ids = d.ids; sel.chosen = new Set(); sel.confirming = false; sel.estimateUsd = null; sel.model = d.estimate?.model || '';
     const list = el('reclassifyList'); list.textContent = '';
@@ -61,8 +61,8 @@
     }
     const more = el('reclassifyMore');
     more.hidden = d.total <= d.items.length;
-    more.textContent = `Es werden ${d.items.length} von ${d.total} Dokumenten aufgelistet; „Alle auswählen“ gilt für alle ${d.total}.`;
-    el('reclassifyProgress').textContent = d.running ? 'Es läuft bereits eine Neuklassifizierung.' : '';
+    more.textContent = t('rcMore', { shown: d.items.length, total: d.total });
+    el('reclassifyProgress').textContent = d.running ? t('rcAlreadyRunning') : '';
     render();
   }
 
@@ -70,8 +70,8 @@
     const s = (await (await fetch('/api/status')).json()).reclassify;
     if (!s) return;
     sel.running = s.state === 'running';
-    const failed = s.failed?.length ? ` · ${s.failed.length} übersprungen (alte Ergebnisse bleiben): ${[...new Set(s.failed.map(f => f.reason))].join('; ')}` : '';
-    if (s.state !== 'idle') el('reclassifyProgress').textContent = `${s.current} / ${s.total} verarbeitet, ${s.ok} aktualisiert${s.ocr_ran ? ` · bei ${s.ocr_ran} Dokument(en) ohne gespeicherten Text lief einmalig OCR` : ''}${failed}${s.state === 'complete' ? ' · fertig' : s.state === 'cancelled' ? ' · gestoppt' : ''}`;
+    const failed = s.failed?.length ? t('rcFailed', { n: s.failed.length, reasons: [...new Set(s.failed.map(f => f.reason))].join('; ') }) : '';
+    if (s.state !== 'idle') el('reclassifyProgress').textContent = t('rcProgress', { current: s.current, total: s.total, ok: s.ok, ocr: s.ocr_ran, failed, state: s.state });
     if (!sel.running) { clearInterval(sel.poll); sel.poll = null; if (s.state !== 'idle') refresh(); }
     render();
   }
@@ -82,7 +82,7 @@
     const r = await fetch('/api/reclassify', { method: 'POST', headers, body: JSON.stringify({ ids, confirm: true, expected_count: ids.length }) });
     const d = await r.json().catch(() => ({}));
     sel.confirming = false;
-    if (!r.ok || !d.started) { el('reclassifyProgress').textContent = d.message || 'Konnte nicht gestartet werden.'; render(); return; }
+    if (!r.ok || !d.started) { el('reclassifyProgress').textContent = d.message || t('rcCouldNotStart'); render(); return; }
     sel.running = true; render();
     sel.poll = setInterval(pollStatus, 1500); pollStatus();
   }

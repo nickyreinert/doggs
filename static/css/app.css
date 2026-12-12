@@ -395,14 +395,14 @@ input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 0; pa
 
 /* Status bar + pipeline drawer */
 .statusbar { flex: none; border-top: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: 12px; }
-.footer-bar { display: flex; align-items: center; gap: 16px; height: 34px; padding: 0 8px 0 14px; }
+.footer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; min-height: 34px; padding: 2px 8px 2px 14px; }
 .status-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .status-pipeline { overflow: hidden; padding: 2px 6px; border: 0; border-radius: 4px; background: none; color: var(--text-2); font-size: 12px; text-overflow: ellipsis; cursor: pointer; }
 .status-pipeline:hover { background: var(--surface-2); color: var(--text); }
 .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--text-3); }
 .dot.ok { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent); }
 .dot.warn { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent); }
-.footer-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.footer-actions { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
 .footer-actions svg { width: 14px; height: 14px; }
 #pipelineToggle svg { transition: transform .15s; }
 .pipeline-open #pipelineToggle svg { transform: rotate(180deg); }
@@ -574,7 +574,14 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
 .view-switch button[aria-pressed="true"] { background: var(--surface); color: var(--accent-text); box-shadow: var(--shadow-sm); }
 .view-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .status-item[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.footer-bar .footer-claude { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.footer-bar .footer-claude { display: flex; flex: 1 1 240px; align-items: center; gap: 8px; min-width: 0; }
+/* Footer text never overlaps its buttons: text items shrink and truncate with an ellipsis, buttons keep their size. */
+.footer-bar .footer-claude .button { flex: none; }
+.footer-bar #ollamaItem { flex: 0 1 auto; max-width: 30%; }
+.footer-bar #ollamaStatus, .footer-bar #modelStatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.footer-bar #modelStatus { display: block; flex: 0 1 auto; }
+.footer-bar .status-pipeline { flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: nowrap; }
+.footer-bar .status-pipeline #pipelineCount { display: block; overflow: hidden; text-overflow: ellipsis; }
 
 /* List views: Kompakt = one column of rows, Spalten = several columns of row cards */
 .view-compact .year-items { display: flex; flex-direction: column; gap: 1px; }

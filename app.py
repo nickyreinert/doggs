@@ -871,7 +871,7 @@ def claude_extract(text, path=None, ocr_clipped=False, runner=None):
     return extracted
 
 def ollama_extract(text):
-    """Optional local LLM (Settings: Klassifizierung = Lokales LLM). Returns {} on any failure. Never counted in the Claude budget or usage log."""
+    """Optional local LLM (Settings: Classification = Local LLM). Returns {} on any failure. Never counted in the Claude budget or usage log."""
     if len(text.strip()) < 20: return {}
     settings = read_settings(); prompt, categories = settings["prompts"]["metadata"], settings["categories"]
     category_instruction = "Choose category as exactly one of: " + ", ".join(categories) + "."
@@ -973,7 +973,7 @@ def run_normal_pipeline(row_id):
         log.exception("Re-extract failed for %s", row_id)
         NORMAL_SCAN_STATE[row_id] = {"state": "error", "error": str(exc), "note": ""}
 
-# --- Selective re-classification with Claude (UI button "Neu klassifizieren") ----------------------------------
+# --- Selective re-classification with Claude (UI button "Re-classify selected") ----------------------------------
 
 YEAR_PATTERN = re.compile(r"(?:19|20)\d{2}")
 RECLASSIFY_LIST_LIMIT = 300  # rows shown in the dialog; the selection itself always covers the whole filtered set
@@ -1108,7 +1108,7 @@ def run_bulk_rescan(row_ids):
                     text, source, metadata_fields, _ = document_content(path)
                 metadata = " ".join(metadata_fields[key] for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if metadata_fields.get(key))
                 analysis = f"{metadata} {text}".strip()
-                heuristic, extracted = heuristic_extract(analysis, path.name), {}  # Re-Scan runs OCR and heuristics only; Claude runs via "Neu klassifizieren"
+                heuristic, extracted = heuristic_extract(analysis, path.name), {}  # Re-Scan runs OCR and heuristics only; Claude runs via "Re-classify selected"
                 def apply_extraction(item):
                     replace_extracted_result_and_filename(item, heuristic, extracted, analysis, path.name, keep_existing=True)
                     item["ocr_text"] = text; item["source"] = source
@@ -2064,7 +2064,7 @@ def rerun_file_pipeline(row_id):
     threading.Thread(target=run_normal_pipeline, args=(row_id,), daemon=True).start()
     return jsonify({"started": True})
 
-CLASSIFY_BACKEND_LABELS = {"claude": "Claude Haiku", "ollama": "Lokales LLM (Ollama)", "heuristic": "Heuristik"}
+CLASSIFY_BACKEND_LABELS = {"claude": "Claude Haiku", "ollama": "Local LLM (Ollama)", "heuristic": "Heuristics only"}
 
 def live_status_fields():
     """Fields that must never come from the 15 s status cache: the active classifier and what Ollama is used for."""

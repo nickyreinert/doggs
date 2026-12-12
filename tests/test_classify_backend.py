@@ -124,7 +124,7 @@ class ClassifyBackendTests(unittest.TestCase):
         self.assertEqual("heuristic", data["classify_backend"])
 
     def test_status_label_names_the_classifier_not_ollama(self):
-        labels = {"claude": "Claude Haiku", "ollama": "Lokales LLM (Ollama)", "heuristic": "Heuristik"}
+        labels = {"claude": "Claude Haiku", "ollama": "Local LLM (Ollama)", "heuristic": "Heuristics only"}
         for backend, label in labels.items():
             for cached in (False, True):  # the 15 s cache must not freeze the label
                 self.backend(backend)
@@ -140,11 +140,19 @@ class ClassifyBackendTests(unittest.TestCase):
     def test_footer_markup_and_script_use_the_backend_label(self):
         client = self.doggs.app.test_client()
         html = client.get("/").get_data(as_text=True)
-        self.assertIn("Status wird geladen", html)
+        self.assertIn("Loading status", html)
         self.assertIn('id="modelStatus"', html); self.assertIn('id="ollamaItem"', html)
         js = client.get("/static/js/app.js").get_data(as_text=True)
         self.assertNotIn("'Ollama connected'", js)
-        self.assertIn("classify_backend_label", js); self.assertIn("Suche/Embeddings", js)
+        self.assertIn("classify_backend_label", js); self.assertIn("search/embeddings", client.get("/static/js/i18n.js").get_data(as_text=True))
+
+    def test_ui_is_english_only(self):
+        """Labels, tooltips and dialogs are English; German stays in document data only."""
+        root = Path(__file__).resolve().parents[1]
+        german = __import__("re").compile(r"[äöüÄÖÜß]|\b(Dokumente?n?|Neu klassifizieren|Schließen|Abbrechen|Strg|Datei|Duplikate?|Einstellungen|Kompakt|Spalten|ausführen|neu einlesen)\b")
+        for rel in ("templates/index.html", "static/js/app.js", "static/js/i18n.js", "static/js/reclassify.js", "static/js/tooltip.js"):
+            for number, line in enumerate((root / rel).read_text(encoding="utf-8").splitlines(), 1):
+                self.assertIsNone(german.search(line), f"German UI text in {rel}:{number}: {line[:100]}")
 
 
 if __name__ == "__main__":

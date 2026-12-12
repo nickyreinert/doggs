@@ -294,7 +294,7 @@ function tagMenuButton(tag, source, documentFile = null) {
   button.type = 'button';
   button.className = 'tag-menu-button' + (favoriteTags.includes(tag) ? ' favorite' : '');
   button.textContent = favoriteTags.includes(tag) ? '★' : '⋯';
-  const actionsLabel = 'Aktionen für ' + tag;
+  const actionsLabel = t('tagActionsLabel', { tag });
   setTip(button, actionsLabel);
   button.setAttribute('aria-label', actionsLabel);
   button.setAttribute('aria-haspopup', 'menu');
@@ -437,7 +437,7 @@ function fileCard(f) {
     b.querySelector('.thumb').prepend(img);
   }
   b.querySelector('.title').textContent = f.title || f.name;
-  setTip(b, (f.title || f.name) + '\nDatei: ' + f.name);
+  setTip(b, t('fileTip', { title: f.title || f.name, name: f.name }));
   const category = b.querySelector('.card-category');
   category.textContent = (f.category || f.classification || '').replace(/-/g, ' ');
   category.hidden = !category.textContent;
@@ -466,7 +466,7 @@ function fileCard(f) {
     badge.className = 'dupe-badge';
     const total = dupeCount + 1;
     badge.textContent = String(total);
-    setTip(badge, total + ' Kopien dieses Dokuments (' + dupeCount + (dupeCount > 1 ? ' Duplikate' : ' Duplikat') + '). Klicken, um sie zu vergleichen.');
+    setTip(badge, t('dupeBadgeTip', { total, dupes: dupeCount }));
     b.append(badge);
   }
   b.onclick = e => {
@@ -498,7 +498,7 @@ function markActiveFile() {
   // Header count and row highlight share one state (`multi`); ids hidden by a filter are counted separately so the numbers always add up.
   const shown = document.querySelectorAll('#files .file.multi').length, hidden = multi.size - shown;
   $('selectionBar').hidden = multi.size < 2;
-  $('selectionCount').textContent = multi.size + ' documents selected' + (hidden > 0 ? ' (' + shown + ' shown, ' + hidden + ' not in the current list)' : '');
+  $('selectionCount').textContent = t('selectionCount', { n: multi.size, shown, hidden });
 }
 
 function toggleMulti(id) {
@@ -586,7 +586,7 @@ function renderQuickTags(f) {
       b.textContent = (label === 'Favorites' ? '★ ' : '+ ') + tag;
       const done = targets.length === 1 && assigned.has(tag);
       b.disabled = done;
-      setTip(b, done ? 'Schon bei diesem Dokument' : tag + (targets.length > 1 ? ' zu ' + targets.length + ' Dokumenten hinzufügen' : ' zu diesem Dokument hinzufügen'));
+      setTip(b, done ? t('tagAlreadyOnDocument') : targets.length > 1 ? t('tagAddToMany', { tag, n: targets.length }) : t('tagAddToOne', { tag }));
       b.onclick = () => bulkUpdate(targets, { tag }, '#' + tag);
       const chip = document.createElement('span');
       chip.className = 'quick-tag-wrap';
@@ -681,12 +681,12 @@ function renderDocumentTags(tags) {
       const filter = document.createElement('button');
       filter.className = 'document-tag-filter';
       filter.textContent = tag;
-      setTip(filter, 'Dokumente nach ' + tag + ' filtern');
+      setTip(filter, t('tagFilterDocuments', { tag }));
       filter.onclick = () => filterByDocumentTag(tag);
       chip.append(filter);
       const remove = document.createElement('button');
       remove.textContent = '−';
-      setTip(remove, tag + ' von diesem Dokument entfernen');
+      setTip(remove, t('tagRemoveFromDocument', { tag }));
       remove.onclick = () => removeDocumentTag(tag, kind);
       chip.append(remove);
       group.append(chip);
@@ -708,7 +708,7 @@ function selectFile(f, load = true, updateUrl = true) {
   $('runOcrAll').hidden = !isPdf;
   $('documentTitle').textContent = f.title || f.name;
   $('documentMeta').textContent = [f.date, (f.category || f.classification || '').replace(/-/g, ' '), f.pdf_author, f.type?.toUpperCase(), f.is_duplicate ? 'Duplicate content' : ''].filter(Boolean).join(' · ');
-  setTip($('documentMeta'), 'Datei: ' + f.name);
+  setTip($('documentMeta'), t('fileMetaTip', { name: f.name }));
   const ruleBadge = $('ruleMatchBadge');
   if (f.rule_name) {
     ruleBadge.hidden = false;
@@ -728,7 +728,7 @@ function selectFile(f, load = true, updateUrl = true) {
   $('yearInput').innerHTML = ys.map(y => '<option value="' + y + '">' + y + '</option>').join('');
   $('yearInput').value = f.year;
   $('yearInput').disabled = !!f.is_duplicate;
-  setTip($('yearInput'), f.is_duplicate ? 'Duplikate werden gemeinsam abgelegt und nicht nach Jahr sortiert. Zum Verschieben das Original bearbeiten.' : '');
+  setTip($('yearInput'), f.is_duplicate ? t('duplicateYearTip') : '');
   const categories = [...new Set([...availableCategories, f.category].filter(Boolean))];
   $('categoryInput').replaceChildren(new Option('None', ''), ...categories.map(c => new Option(c, c)));
   $('categoryInput').value = f.category || '';
@@ -931,7 +931,7 @@ async function loadMetadata(id) {
 async function runOcr(allPages = false) {
   if (!state.selected) return;
   const r = await fetch('/api/file/' + encodeURIComponent(state.selected.id) + '/ocr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ all_pages: allPages }) });
-  $('editorStatus').textContent = r.ok ? (allPages ? 'OCR für alle Seiten gestartet; der Text wird automatisch gespeichert.' : 'OCR gestartet; der Text wird automatisch gespeichert.') : 'OCR konnte nicht gestartet werden.';
+  $('editorStatus').textContent = r.ok ? t(allPages ? 'ocrStartedAll' : 'ocrStarted') : t('ocrStartFailed');
   if (r.ok) setTimeout(() => { refresh(); loadMetadata(state.selected.id) }, 1000);
 }
 
@@ -967,7 +967,7 @@ function renderDuplicatesGrid(list) {
     const remove = document.createElement('button');
     remove.className = 'dupe-remove';
     remove.textContent = '🗑';
-    setTip(remove, 'Dieses Dokument entfernen');
+    setTip(remove, t('removeThisDocument'));
     remove.setAttribute('aria-label', 'Remove this document');
     remove.onclick = () => removeDuplicate(f.id, list);
     const frame = document.createElement('iframe');
@@ -1034,21 +1034,21 @@ async function refreshStatus() {
     const s = await (await fetch('/api/status')).json(), p = s.pipeline;
     // The footer names the active classifier; Ollama is listed separately and only for what it is used for (search embeddings, or the local classifier when selected).
     const backend = s.classify_backend || 'claude', c = s.claude || {};
-    const ollamaRole = backend === 'ollama' ? 'Lokales LLM' : s.embeddings_enabled ? 'Suche/Embeddings' : '';
+    const ollamaRole = backend === 'ollama' ? t('ollamaRoleLocalLlm') : s.embeddings_enabled ? t('ollamaRoleSearch') : '';
     $('ollamaItem').hidden = !ollamaRole;
     $('ollamaDot').className = 'dot ' + (s.ollama_connected ? 'ok' : 'warn');
-    $('ollamaStatus').textContent = 'Ollama (' + ollamaRole + '): ' + (s.ollama_connected ? 'connected' : s.error || 'unavailable');
-    if (backend === 'ollama') { $('modelStatus').textContent = (s.classify_backend_label || 'Lokales LLM (Ollama)') + ' ' + (s.model || '') + ' · not counted in the Claude budget'; setTip($('modelStatus'), 'Klassifizierung mit dem lokalen Modell. Es zählt nicht ins Claude-Budget.'); }
-    else if (backend === 'heuristic') { $('modelStatus').textContent = s.classify_backend_label || 'Heuristik'; setTip($('modelStatus'), 'Klassifizierung ohne Claude, nur mit Heuristiken.'); }
+    $('ollamaStatus').textContent = t('ollamaItem', { role: ollamaRole, state: s.ollama_connected ? t('ollamaConnected') : s.error || t('ollamaUnavailable') });
+    if (backend === 'ollama') { $('modelStatus').textContent = t('backendLocalLlm', { label: s.classify_backend_label || 'Local LLM (Ollama)', model: s.model || '' }); setTip($('modelStatus'), t('backendLocalTip')); }
+    else if (backend === 'heuristic') { $('modelStatus').textContent = s.classify_backend_label || 'Heuristics only'; setTip($('modelStatus'), t('backendHeuristicTip')); }
     else {
     $('modelStatus').textContent = c.model ? 'Claude ' + c.model + ' · ' + (c.automatic_allowed ? 'auto on' : c.budget_exhausted ? 'budget used up today' : 'auto from ' + c.night_start) + ' · ' + Number(c.spent_eur).toFixed(2) + '/' + Number(c.daily_budget_eur).toFixed(2) + ' EUR (est.)' : (s.classify_backend_label || 'Claude Haiku');
-    setTip($('modelStatus'), c.model ? 'Claude-Status: Modell, ob automatische Läufe erlaubt sind, und das heute geschätzte Budget. Lokale Schätzung aus Token-Zahlen und konfigurierten Preisen; die Claude-CLI zeigt das echte Kontingent nicht an. Automatische Aufrufe laufen ' + c.night_start + '-' + c.night_end + ' Uhr (Europe/Berlin), manuelle Aktionen jederzeit.' : ''); }
+    setTip($('modelStatus'), c.model ? t('claudeTip', { start: c.night_start, end: c.night_end }) : ''); }
     const rescan = s.rescan || {};
     const rescanActive = ['queued', 'running'].includes(rescan.state);
     const rescanProgress = rescanActive ? ' · re-scanning ' + rescan.current + '/' + rescan.total : '';
     const pauseState = p.paused ? (p.processing || rescan.processing ? ' · finishing current file' : ' · paused') : '';
     $('pipelineCount').textContent = 'Pipeline · ' + p.waiting_count + ' waiting' + pauseState + (!p.paused && p.processing ? ' · processing ' + p.processing : '') + rescanProgress;
-    $('pausePipeline').textContent = p.paused ? 'Pipeline fortsetzen' : 'Pipeline pausieren';
+    $('pausePipeline').textContent = t(p.paused ? 'resumePipeline' : 'pausePipeline');
     $('stopScan').hidden = !rescanActive;
     $('ocrStatus').textContent = 'OCR ' + s.ocr_language + ': ' + (s.ocr_available ? 'available' : 'missing');
     const entries = p.waiting.map(x => '<li>' + x.name + ' · ' + Math.ceil(x.size / 1024) + ' KB · ' + x.state + '</li>');
@@ -1061,7 +1061,7 @@ async function refreshStatus() {
     const unsupported = p.unsupported || [];
     $('pipelineError').textContent = rescan.error || p.last_error || (unsupported.length ? 'Unsupported files left in the incoming folder: ' + unsupported.slice(0, 5).join(', ') + (unsupported.length > 5 ? ' …' : '') : '');
   } catch {
-    $('ollamaItem').hidden = false; $('ollamaStatus').textContent = 'Status unavailable';
+    $('ollamaItem').hidden = false; $('ollamaStatus').textContent = t('statusUnavailable');
   }
 }
 
@@ -1427,7 +1427,7 @@ function renderTagAliases() {
     const remove = document.createElement('button');
     remove.className = 'tag-alias-remove';
     remove.textContent = '×';
-    setTip(remove, 'Diese Umbenennung rückgängig machen');
+    setTip(remove, t('tagUndoRename'));
     remove.setAttribute('aria-label', 'Undo renaming ' + from + ' to ' + to);
     remove.onclick = () => removeTagAlias(from);
     row.append(fromEl, arrow, toEl, remove);
@@ -1447,7 +1447,7 @@ async function removeTagAlias(tag) {
 function togglePipeline() {
   const open = $('pipeline').classList.toggle('open'), b = $('pipelineToggle');
   root.classList.toggle('pipeline-open', open);
-  setTip(b, open ? 'Pipeline einklappen (Strg+Leertaste)' : 'Pipeline ausklappen (Strg+Leertaste)');
+  setTip(b, t(open ? 'pipelineCollapse' : 'pipelineExpand'));
   b.setAttribute('aria-label', open ? 'Collapse pipeline' : 'Expand pipeline');
 }
 
@@ -1517,7 +1517,7 @@ $('runLlm').onclick = rerunPipeline;
 $('closeDuplicatesButton').onclick = () => closeDuplicates(true);
 $('pipelineToggle').onclick = togglePipeline;
 $('scanNow').onclick = async () => {
-  if (!confirm('Alle indexierten Dokumente neu einlesen? Das führt OCR (erste Seite) und Heuristiken aus und korrigiert erzeugte Dateinamen im Archiv. Claude wird dabei NICHT aufgerufen.')) return;
+  if (!confirm(t('confirmRescan'))) return;
   const button = $('scanNow');
   button.disabled = true;
   const r = await fetch('/api/rescan', { method: 'POST' });
