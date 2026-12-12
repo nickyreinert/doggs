@@ -260,33 +260,76 @@ IWORK_NOISE = re.compile(r"[\w.-]+\.(jpe?g|png|tiff?|pdf|gif)|[0-9A-F-]{36}|[a-z
                          r"|\w+_series\w*|.*\b\d+(\.\d+)?\s*x\s*\d+(\.\d+)?\s*mm\b.*|Blank|Randlos.*|Borderless.*|Transition|none", re.I)
 
 
+IWORK_INDEX_MAX_ENTRIES = 20000
+IWORK_INDEX_MAX_BYTES = 512 * 1024 * 1024
+
+
+def iwork_index_zip(data):
+    """Open the bytes of an iWork package's Index.zip (2013+ packages keep their .iwa files there) after checking them.
+    Nothing is extracted to disk: members are only read in memory, so entry names cannot write anywhere. Names that try to
+    escape (absolute, drive letter, backslash, '..') are still rejected, as are zip bombs (entry count and declared size)."""
+    if len(data) > IWORK_INDEX_MAX_BYTES: raise ValueError("Index.zip is too large")
+    inner = zipfile.ZipFile(BytesIO(data))
+    try:
+        entries = inner.infolist()
+        if len(entries) > IWORK_INDEX_MAX_ENTRIES: raise ValueError("Index.zip has too many entries")
+        if sum(entry.file_size for entry in entries) > IWORK_INDEX_MAX_BYTES: raise ValueError("Index.zip expands to too much data")
+        for entry in entries:
+            name = entry.filename
+            if name.startswith(("/", "\\")) or "\\" in name or "\0" in name or re.match(r"[A-Za-z]:", name) or ".." in name.split("/"):
+                raise ValueError(f"Index.zip contains an unsafe path: {name!r}")
+    except Exception:
+        inner.close(); raise
+    return inner
+
+
+def iwork_index_problem(index_zip_path):
+    """None when this Index.zip file is a usable, safe zip, otherwise a short English reason."""
+    try:
+        if index_zip_path.stat().st_size > IWORK_INDEX_MAX_BYTES: return "Index.zip is too large"
+        with iwork_index_zip(index_zip_path.read_bytes()): pass
+    except (zipfile.BadZipFile, OSError): return "Index.zip is not a valid zip file"
+    except ValueError as exc: return str(exc)
+    return None
+
+
 def iwork_text(path):
-    """Pages/Keynote/Numbers: iWork '09 XML, embedded QuickLook PDF, or strings from the 2013+ .iwa archives."""
+    """Pages/Keynote/Numbers: iWork '09 XML, embedded QuickLook PDF, an Index.zip, or strings from the 2013+ .iwa archives."""
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
-        for name in ("index.xml", "index.xml.gz", "index.apxl", "index.apxl.gz"):
-            if name in names:
-                raw = archive.read(name)
-                if name.endswith(".gz"): raw = gzip.decompress(raw)
-                return strip_markup(raw.decode("utf-8", errors="replace"))
-        if "QuickLook/Preview.pdf" in names:
-            import fitz
-            with fitz.open(stream=archive.read("QuickLook/Preview.pdf"), filetype="pdf") as document:
-                return "\n".join(page.get_text("text") for page in document)
-        natural = lambda name: [int(token) if token.isdigit() else token for token in re.split(r"(\d+)", name)]
-        iwa = sorted((name for name in names if name.endswith(".iwa") and not IWORK_SKIP.search(name)), key=natural)
-        slides = [name for name in iwa if re.search(r"/Slide(-\d+)?\.iwa$", name)]
-        if slides: iwa = slides  # Keynote: Document.iwa mostly holds master-slide placeholder text.
-        iwa.sort(key=lambda name: 0 if name.endswith("/Document.iwa") else 1)
-        seen, lines = set(), []
-        for name in iwa:
-            try: strings = iwa_strings(archive.read(name))
-            except (ValueError, IndexError): continue
-            for text in strings:
-                text = text.replace("\u2028", "\n").replace("\u2029", "\n").replace("\ufffc", "").strip()
-                if text and text not in seen and not IWORK_NOISE.fullmatch(text):
-                    seen.add(text); lines.append(text)
-        return "\n".join(lines)
+        if "Index.zip" in names and not any(name in names for name in ("index.xml", "index.xml.gz", "index.apxl", "index.apxl.gz")):
+            with iwork_index_zip(archive.read("Index.zip")) as inner:
+                text = iwork_archive_text(inner)
+            if text.strip(): return text
+        return iwork_archive_text(archive)
+
+
+def iwork_archive_text(archive):
+    """Text of an opened iWork zip (or the zip inside its Index.zip)."""
+    names = archive.namelist()
+    for name in ("index.xml", "index.xml.gz", "index.apxl", "index.apxl.gz"):
+        if name in names:
+            raw = archive.read(name)
+            if name.endswith(".gz"): raw = gzip.decompress(raw)
+            return strip_markup(raw.decode("utf-8", errors="replace"))
+    if "QuickLook/Preview.pdf" in names:
+        import fitz
+        with fitz.open(stream=archive.read("QuickLook/Preview.pdf"), filetype="pdf") as document:
+            return "\n".join(page.get_text("text") for page in document)
+    natural = lambda name: [int(token) if token.isdigit() else token for token in re.split(r"(\d+)", name)]
+    iwa = sorted((name for name in names if name.endswith(".iwa") and not IWORK_SKIP.search(name)), key=natural)
+    slides = [name for name in iwa if re.search(r"/Slide(-\d+)?\.iwa$", name)]
+    if slides: iwa = slides  # Keynote: Document.iwa mostly holds master-slide placeholder text.
+    iwa.sort(key=lambda name: 0 if name.endswith("/Document.iwa") else 1)
+    seen, lines = set(), []
+    for name in iwa:
+        try: strings = iwa_strings(archive.read(name))
+        except (ValueError, IndexError): continue
+        for text in strings:
+            text = text.replace("\u2028", "\n").replace("\u2029", "\n").replace("\ufffc", "").strip()
+            if text and text not in seen and not IWORK_NOISE.fullmatch(text):
+                seen.add(text); lines.append(text)
+    return "\n".join(lines)
 
 
 IWORK_PREVIEWS = ("preview.jpg", "QuickLook/Thumbnail.jpg", "preview-web.jpg", "QuickLook/Preview.jpg")

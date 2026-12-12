@@ -1368,11 +1368,22 @@ def reconcile_archive_locations():
         write_rows(rows)
     return changed
 
+IWORK_ENTRIES = {"Index", "index.xml", "index.xml.gz", "index.apxl", "index.apxl.gz", "Index.zip"}
+
+def iwork_bundle_problem(directory):
+    """Why an iWork package folder cannot be archived (short English reason), or None when pack_iwork_bundle will accept it."""
+    try: files = [item for item in directory.rglob("*") if item.is_file()]
+    except OSError: return "package folder could not be read"
+    if not files: return "empty iWork package folder"
+    tops = {item.relative_to(directory).parts[0] for item in files}
+    if not tops & IWORK_ENTRIES: return "unsupported iWork package layout: no Index.zip, Index folder or index.xml"
+    if not tops & (IWORK_ENTRIES - {"Index.zip"}) and (reason := formats.iwork_index_problem(directory / "Index.zip")): return f"unsupported iWork package: {reason}"
+    return None
+
 def pack_iwork_bundle(directory):
     """Replace a macOS iWork package folder with the equivalent single-file (zip) document Pages/Keynote/Numbers open."""
+    if iwork_bundle_problem(directory): return None
     files = [item for item in directory.rglob("*") if item.is_file()]
-    if not any(item.relative_to(directory).parts[0] in {"Index", "index.xml", "index.xml.gz", "index.apxl", "index.apxl.gz"} for item in files):
-        return None
     temp_path = directory.with_name(f".{directory.name}.{secrets.token_hex(4)}.packing")
     with zipfile.ZipFile(temp_path, "w", zipfile.ZIP_DEFLATED) as archive:
         for item in files: archive.write(item, item.relative_to(directory).as_posix())
@@ -1395,13 +1406,14 @@ def incoming_files(pack=True):
             path = root_path / name
             if name.startswith(".") or any(is_within(directory, path) for directory in managed): continue
             if path.suffix.lower() in IWORK_FORMATS:
-                if not pack:
-                    (files if any(path.iterdir()) else unsupported).append(path if any(path.iterdir()) else f"{name} (empty iWork package folder)")
-                    continue
-                try: packed = pack_iwork_bundle(path)
-                except OSError as exc: log.warning("Could not pack iWork package %s: %s", path, exc); packed = None
-                if packed: files.append(packed)
-                else: unsupported.append(f"{name} (empty iWork package folder)")
+                # Exactly what the scan will do, so the status view never shows a folder as waiting that the scan skips.
+                if reason := iwork_bundle_problem(path): unsupported.append(f"{name} ({reason})")
+                elif not pack: files.append(path)
+                else:
+                    try: packed = pack_iwork_bundle(path)
+                    except OSError as exc: log.warning("Could not pack iWork package %s: %s", path, exc); packed = None
+                    if packed: files.append(packed)
+                    else: unsupported.append(f"{name} (iWork package folder could not be packed)")
                 continue
             kept.append(name)
         directories[:] = kept if RECURSIVE_SCAN else []
@@ -2119,7 +2131,8 @@ def api_status():
     except Exception:
         ocr_languages = []
     waiting = []
-    for path in sorted(incoming_files(pack=False)[0], key=safe_mtime):
+    listed, unsupported = incoming_files(pack=False)
+    for path in sorted(listed, key=safe_mtime):
         try: size = path.stat().st_size
         except OSError: continue  # Moved by the pipeline while listing.
         waiting.append({"name": path.name, "size": size, "state": "processing" if path.name == PIPELINE_STATE["processing"] else "waiting"})
@@ -2133,7 +2146,7 @@ def api_status():
         "error": error,
         "ocr_language": OCR_LANG,
         "ocr_available": all(language in ocr_languages for language in OCR_LANGS),
-        "pipeline": {"waiting": waiting[:30], "waiting_count": len(waiting), "schedule": read_settings()["schedule"], **PIPELINE_STATE},
+        "pipeline": {"waiting": waiting[:30], "waiting_count": len(waiting), "schedule": read_settings()["schedule"], **PIPELINE_STATE, "unsupported": unsupported, "unsupported_count": len(unsupported)},
         "reclassify": RECLASSIFY_STATE,
         "rescan": RESCAN_STATE,
     }
