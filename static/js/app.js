@@ -760,17 +760,20 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function rerunPipeline() {
   if (!state.selected) return;
   const id = state.selected.id, button = $('runLlm');
+  const b = await fetch('/api/claude/budget').then(x => x.json()).catch(() => ({}));
+  const left = b.remaining_eur == null ? 'unknown' : Number(b.remaining_eur).toFixed(2) + ' EUR of ' + Number(b.daily_budget_eur).toFixed(2) + ' EUR';
+  if (!confirm('Classify this document with Claude (' + (b.model || 'Haiku') + ') now?\nRemaining budget today: ' + left + ' (local estimate; the Claude CLI does not show your real quota). A manual run works outside the night window.')) return;
   button.disabled = true;
-  const r = await fetch('/api/file/' + encodeURIComponent(id) + '/rerun-pipeline', { method: 'POST' });
+  const r = await fetch('/api/file/' + encodeURIComponent(id) + '/rerun-pipeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
   if (!r.ok) { button.disabled = false; $('editorStatus').textContent = 'Could not start the extraction.'; return }
-  $('editorStatus').textContent = 'LLM extraction queued…';
+  $('editorStatus').textContent = 'Claude extraction queued…';
   for (let attempt = 0; attempt < 120; attempt++) {
     await delay(1000);
     const details = await fetch('/api/file/' + encodeURIComponent(id) + '/details').then(response => response.ok ? response.json() : null);
     const job = details?.normal_scan || {};
     if (['queued', 'running'].includes(job.state)) { $('editorStatus').textContent = 'LLM extraction is running…'; continue }
     button.disabled = false;
-    if (job.state === 'complete') { await refresh(); $('editorStatus').textContent = 'Extracted fields and archive filename updated; custom tags kept.'; return }
+    if (job.state === 'complete') { await refresh(); $('editorStatus').textContent = 'Extracted fields and archive filename updated; custom tags kept. ' + (job.note || ''); return }
     $('editorStatus').textContent = job.error || 'LLM extraction did not complete.';
     return;
   }
@@ -1027,7 +1030,9 @@ async function refreshStatus() {
     $('ollamaDot').className = 'dot ' + (s.ollama_connected ? 'ok' : 'warn');
     $('ollamaStatus').textContent = s.ollama_connected ? 'Ollama connected' : s.error || 'Ollama unavailable';
     $('ollamaDot').title = $('ollamaStatus').textContent;
-    $('modelStatus').textContent = (s.classifier === 'fast' ? 'Fast classifier · LLM on request: ' : 'Model: ') + s.model;
+    const c = s.claude || {};
+    $('modelStatus').textContent = c.model ? 'Claude ' + c.model + ' · ' + (c.automatic_allowed ? 'auto on' : c.budget_exhausted ? 'budget used up today' : 'auto from ' + c.night_start) + ' · ' + Number(c.spent_eur).toFixed(2) + '/' + Number(c.daily_budget_eur).toFixed(2) + ' EUR (est.)' : '';
+    $('modelStatus').title = c.model ? 'Local estimate from token counts and the configured prices. The Claude CLI does not expose your real remaining quota. Automatic calls run ' + c.night_start + '-' + c.night_end + ' (Europe/Berlin); manual actions run any time.' : '';
     const rescan = s.rescan || {};
     const rescanActive = ['queued', 'running'].includes(rescan.state);
     const rescanProgress = rescanActive ? ' · re-scanning ' + rescan.current + '/' + rescan.total : '';
@@ -1155,7 +1160,7 @@ function updateScheduleFields() {
   $('dailySchedule').hidden = !daily;
 }
 
-const GENERAL_FIELDS = { generalIncoming: 'incoming_dir', generalArchive: 'archive_dir', generalError: 'error_dir', generalDuplicate: 'duplicate_dir', generalTrash: 'trash_dir', generalOcrLang: 'ocr_lang', generalAiMode: 'ai_mode', generalOllamaUrl: 'ollama_url', generalAiModel: 'ai_model', generalClassifier: 'classifier', generalEmbedModel: 'embed_model' };
+const GENERAL_FIELDS = { generalIncoming: 'incoming_dir', generalArchive: 'archive_dir', generalError: 'error_dir', generalDuplicate: 'duplicate_dir', generalTrash: 'trash_dir', generalOcrLang: 'ocr_lang', generalAiMode: 'ai_mode', generalOllamaUrl: 'ollama_url', generalAiModel: 'ai_model', generalEmbedModel: 'embed_model' };
 
 let ruleCategories = [];
 
@@ -1310,13 +1315,15 @@ async function testRule(row) {
 function populateGeneralSettings(general, locked) {
   Object.entries(GENERAL_FIELDS).forEach(([id, key]) => {
     const field = $(id);
-    if (field.tagName === 'SELECT' && id !== 'generalAiMode' && id !== 'generalClassifier') fillModelSelect(field, general[key] ?? '', [], id === 'generalEmbedModel' ? 'embed' : 'llm');
+    if (field.tagName === 'SELECT' && id !== 'generalAiMode') fillModelSelect(field, general[key] ?? '', [], id === 'generalEmbedModel' ? 'embed' : 'llm');
     field.value = general[key] ?? '';
     field.disabled = !!locked[key];
     field.title = locked[key] ? 'Set by ' + key.toUpperCase() + ' in the server .env' : '';
     const badge = document.querySelector('label[for="' + id + '"] .lock-badge');
     if (badge) { badge.hidden = !locked[key]; badge.title = field.title }
   });
+  $('generalOcrAuto').checked = general.ocr_auto !== false;
+  $('generalOcrAuto').disabled = !!locked.ocr_auto;
   $('generalRecursive').checked = !!general.recursive_scan;
   $('generalRecursive').disabled = !!locked.recursive_scan;
   $('testOllama').disabled = !!locked.ollama_url && general.ai_mode === 'heuristic';
@@ -1358,7 +1365,7 @@ async function saveSettings(event) {
     external_api: { smb_share_url: $('smbShareUrl').value.trim() },
     prompts: { metadata: $('metadataPrompt').value, summary: $('summaryPrompt').value },
     schedule: { mode: scheduleMode(), interval_minutes: $('intervalMinutes').value, daily_times: $('dailyTimes').value.split(/[\s,]+/).filter(Boolean) },
-    general: { ...Object.fromEntries(Object.entries(GENERAL_FIELDS).map(([id, key]) => [key, $(id).value.trim()])), recursive_scan: $('generalRecursive').checked }
+    general: { ...Object.fromEntries(Object.entries(GENERAL_FIELDS).map(([id, key]) => [key, $(id).value.trim()])), recursive_scan: $('generalRecursive').checked, ocr_auto: $('generalOcrAuto').checked }
   };
   const message = $('settingsMessage'), button = $('saveSettingsButton');
   button.disabled = true;

@@ -29,6 +29,7 @@ from docx import Document
 
 from classifier import FastClassifier
 import extract_top
+import claude_budget
 import llm_claude
 import formats
 from search import SearchIndex
@@ -84,11 +85,10 @@ AI_MODEL = os.getenv("AI_MODEL", "qwen2.5:1.5b")
 SEARCH_DB_PATH = configured_path("SEARCH_DB_PATH", BASE_DIR / "cache" / "search.sqlite")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "jina/jina-embeddings-v2-base-de").strip()
 SEARCH_OCR_PAGES, SEARCH_MAX_PAGES, SEARCH_MAX_CHARS = int(os.getenv("SEARCH_OCR_PAGES", "3")), int(os.getenv("SEARCH_MAX_PAGES", "60")), int(os.getenv("SEARCH_MAX_CHARS", "200000"))
-# "fast" categorizes new documents locally and runs the LLM only on request; "llm" asks the LLM for every document.
-CLASSIFIER = os.getenv("CLASSIFIER", "fast").strip().lower() if os.getenv("CLASSIFIER", "fast").strip().lower() in {"fast", "llm"} else "fast"
-LLM_INPUT_CHARS = int(os.getenv("LLM_INPUT_CHARS", "1500"))
-# "claude" runs metadata extraction through the Claude CLI (Haiku) with the controlled vocabulary in config/tags.json; "ollama" keeps the local model.
-LLM_BACKEND = os.getenv("LLM_BACKEND", "ollama").strip().lower() if os.getenv("LLM_BACKEND", "ollama").strip().lower() in {"ollama", "claude"} else "ollama"
+# Every document is classified by Claude (Haiku, llm_claude.py). No local LLM takes part in classification.
+# OCR_AUTO: run OCR automatically for NEW incoming documents; otherwise OCR runs only when the owner triggers it in the UI.
+OCR_AUTO = os.getenv("OCR_AUTO", "1").strip().lower() not in {"0", "false", "no", "off"}
+CLAUDE_BUDGET_PATH = configured_path("CLAUDE_BUDGET_PATH", BASE_DIR / "cache" / "claude_budget.json")
 FAST_MIN_CONFIDENCE = float(os.getenv("FAST_MIN_CONFIDENCE", "0.6"))
 DATE_DAYFIRST = os.getenv("DATE_DAYFIRST", "1") == "1"
 MAX_TOKEN_FACETS = int(os.getenv("MAX_TOKEN_FACETS", "80"))
@@ -111,7 +111,7 @@ BROWSER_VIEWABLE = {".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", "
 THUMBNAIL_FORMATS = {".pdf", ".xps", ".oxps", *IMAGE_FORMATS, *IWORK_FORMATS, *OFFICE_FORMATS}
 LLM_SOURCE_LINES = int(os.getenv("LLM_SOURCE_LINES", "80"))
 DEFAULT_CATEGORIES = ["financial-document", "invoice", "incoming", "outgoing", "banking", "tax-office", "insurance", "contract", "personal", "misc"]
-FIELDNAMES = ["id", "file_hash", "original_name", "stored_path", "location", "date", "year", "slug", "classification", "category", "category_source", "rule_name", "rule_reason", "summary", "tokens", "removed_tags", "tags", "ocr_text", "is_duplicate", "duplicate_of", "pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer", "source", "created_at", "display_title"]
+FIELDNAMES = ["id", "file_hash", "original_name", "stored_path", "location", "date", "year", "slug", "classification", "category", "category_source", "rule_name", "rule_reason", "summary", "tokens", "removed_tags", "tags", "ocr_text", "is_duplicate", "duplicate_of", "pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer", "source", "created_at", "display_title", "llm_status"]
 STOP_TAGS = {"the", "and", "for", "doc", "document", "pdf", "misc", "unknown", "fpdf", "pdflib", "printer", "linux", "php", "kunde", "page", "pages", "creator", "producer"}
 PROMPT_STOP_WORDS = STOP_TAGS | {"a", "an", "are", "as", "at", "be", "by", "from", "in", "is", "it", "of", "on", "or", "that", "this", "to", "with", "der", "die", "das", "den", "dem", "des", "ein", "eine", "einer", "einem", "einen", "und", "oder", "ist", "im", "in", "am", "an", "auf", "von", "für", "mit", "zu", "bei", "als", "auch", "nicht", "wie", "dass"}
 CLASSIFICATION_RULES = [("invoice", ["invoice", "rechnung", "billing", "amount due", "zahlung"]), ("bank", ["bank statement", "kontoauszug", "iban", "balance", "transaction"]), ("insurance", ["insurance", "versicherung", "policy", "claim", "premium"]), ("contract", ["contract", "agreement", "vertrag", "terms"]), ("tax", ["tax", "steuer", "finanzamt", "vat"]), ("medical", ["medical", "arzt", "doctor", "patient"]), ("utility", ["electricity", "gas", "water", "internet", "phone"]), ("salary", ["salary", "payroll", "gehalt", "lohn"]), ("official", ["authority", "bescheid", "government", "court"]), ("receipt", ["receipt", "quittung", "purchase"])]
@@ -130,8 +130,8 @@ PIPELINE_STATE = {"processing": "", "last_scan": "", "last_error": "", "unsuppor
 FULL_SCAN_STATE = {}
 OCR_SCAN_STATE = {}
 NORMAL_SCAN_STATE = {}
-LLM_RERUN_STATE = {"state": "idle", "current": 0, "total": 0, "error": ""}
-RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False}
+RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0}
+QUEUE_LOCK = threading.Lock()
 RESCAN_STATE = {"state": "idle", "current": 0, "total": 0, "processing": "", "queue": [], "stop_requested": False, "error": ""}
 SCHEDULE_STATE = {"last_interval": 0.0, "daily_runs": set()}
 LEGACY_METADATA_PROMPT = "Return JSON: date (YYYY-MM-DD|null), classification (one lowercase word such as invoice), tags (array of 2-5 short lowercase hyphenated tags), slug (2-5 lowercase hyphenated words based on the useful tags), summary (one accurate <=160-character sentence). For a German invoice, tags should resemble rechnung, firma-sattig, darmstadt, rechnungsdatum — never fpdf, pdflib, printer, php, or linux."
@@ -278,7 +278,7 @@ def read_settings():
     raw_general = data.get("general")
     general = {**current_general_defaults(), **(raw_general or {})}
     categories = list(dict.fromkeys(tag_values(data.get("categories", DEFAULT_CATEGORIES)))) or list(DEFAULT_CATEGORIES)
-    if LLM_BACKEND == "claude": categories = list(dict.fromkeys(categories + vocabulary_categories()))  # the model's categories must be selectable by hand too
+    categories = list(dict.fromkeys(categories + vocabulary_categories()))  # the model's categories must be selectable by hand too
     rules = [normalize_rule(rule) for rule in data.get("rules", []) if isinstance(rule, dict)]
     external_api = data.get("external_api") if isinstance(data.get("external_api"), dict) else {}
     share_url = str(external_api.get("smb_share_url") or "").strip().rstrip("/")
@@ -319,7 +319,7 @@ def normalize_rule(rule):
         "tags": tag_values(rule.get("tags", [])),
     }
 
-GENERAL_ENV_MAP = {"incoming_dir": "INCOMING_DIR", "archive_dir": "ARCHIVE_DIR", "error_dir": "ERROR_DIR", "duplicate_dir": "DUPLICATE_DIR", "trash_dir": "TRASH_DIR", "recursive_scan": "RECURSIVE_SCAN", "ocr_lang": "OCR_LANG", "ai_mode": "AI_MODE", "ollama_url": "OLLAMA_URL", "ai_model": "AI_MODEL", "classifier": "CLASSIFIER", "embed_model": "EMBED_MODEL"}
+GENERAL_ENV_MAP = {"incoming_dir": "INCOMING_DIR", "archive_dir": "ARCHIVE_DIR", "error_dir": "ERROR_DIR", "duplicate_dir": "DUPLICATE_DIR", "trash_dir": "TRASH_DIR", "recursive_scan": "RECURSIVE_SCAN", "ocr_lang": "OCR_LANG", "ai_mode": "AI_MODE", "ollama_url": "OLLAMA_URL", "ai_model": "AI_MODEL", "ocr_auto": "OCR_AUTO", "embed_model": "EMBED_MODEL"}
 
 def general_locked_fields():
     """Fields whose environment variable is explicitly set can't be overridden from the UI."""
@@ -334,11 +334,11 @@ def general_is_configured(raw_general):
     return all(locked.get(key) for key in STORAGE_DIR_KEYS)
 
 def current_general_defaults():
-    return {"incoming_dir": str(INCOMING_DIR), "archive_dir": str(ARCHIVE_DIR), "error_dir": str(ERROR_DIR), "duplicate_dir": str(DUPLICATE_DIR), "trash_dir": str(TRASH_DIR), "recursive_scan": RECURSIVE_SCAN, "ocr_lang": OCR_LANG, "ai_mode": AI_MODE, "ollama_url": OLLAMA_URL, "ai_model": AI_MODEL, "classifier": CLASSIFIER, "embed_model": EMBED_MODEL}
+    return {"incoming_dir": str(INCOMING_DIR), "archive_dir": str(ARCHIVE_DIR), "error_dir": str(ERROR_DIR), "duplicate_dir": str(DUPLICATE_DIR), "trash_dir": str(TRASH_DIR), "recursive_scan": RECURSIVE_SCAN, "ocr_lang": OCR_LANG, "ai_mode": AI_MODE, "ollama_url": OLLAMA_URL, "ai_model": AI_MODEL, "ocr_auto": OCR_AUTO, "embed_model": EMBED_MODEL}
 
 def apply_general_settings(general):
     """Reassign the live directory/AI globals so a settings change applies without a restart."""
-    global INCOMING_DIR, ARCHIVE_DIR, ERROR_DIR, DUPLICATE_DIR, TRASH_DIR, RECURSIVE_SCAN, OCR_LANG, OCR_LANGS, AI_MODE, OLLAMA_URL, AI_MODEL, CLASSIFIER, EMBED_MODEL
+    global INCOMING_DIR, ARCHIVE_DIR, ERROR_DIR, DUPLICATE_DIR, TRASH_DIR, RECURSIVE_SCAN, OCR_LANG, OCR_LANGS, AI_MODE, OLLAMA_URL, AI_MODEL, OCR_AUTO, EMBED_MODEL
     locked = general_locked_fields()
     def resolved(key, current_path):
         if locked.get(key): return current_path
@@ -358,7 +358,7 @@ def apply_general_settings(general):
     if not locked.get("ai_mode") and general.get("ai_mode") in {"ollama", "heuristic"}: AI_MODE = general["ai_mode"]
     if not locked.get("ollama_url") and str(general.get("ollama_url") or "").strip(): OLLAMA_URL = str(general["ollama_url"]).strip()
     if not locked.get("ai_model") and str(general.get("ai_model") or "").strip(): AI_MODEL = str(general["ai_model"]).strip()
-    if not locked.get("classifier") and general.get("classifier") in {"fast", "llm"}: CLASSIFIER = general["classifier"]
+    if not locked.get("ocr_auto") and "ocr_auto" in general: OCR_AUTO = general["ocr_auto"] is True or str(general["ocr_auto"]).lower() in {"1", "true", "yes", "on"}
     if not locked.get("embed_model") and "embed_model" in general: EMBED_MODEL = str(general.get("embed_model") or "").strip()
     ensure_dirs()
 
@@ -464,7 +464,7 @@ def ocr_top_region(path, doc=None):
     finally:
         if own_doc and doc: doc.close()
 
-def extract_visible_text(path):
+def extract_visible_text(path, ocr=True):
     doc = fitz.open(path)
     try:
         parts = []
@@ -472,23 +472,27 @@ def extract_visible_text(path):
             page = doc.load_page(index); rect = page.rect
             parts.append(page.get_text("text", clip=fitz.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + rect.height * TOP_REGION_FRACTION)))
         text, source = "\n".join(parts).strip(), "pdf-text"
-        if len(text) < OCR_TRIGGER_CHARS:
-            ocr = ocr_top_region(path, doc)
-            if ocr.strip(): text, source = f"{text}\n{ocr}".strip(), "ocr"
+        if ocr and len(text) < OCR_TRIGGER_CHARS:
+            ocr_part = ocr_top_region(path, doc)
+            if ocr_part.strip(): text, source = f"{text}\n{ocr_part}".strip(), "ocr"
         return re.sub(r"\s+", " ", text).strip()[:MAX_SOURCE_CHARS], source
     finally: doc.close()
 
-def extract_normal_text(path):
-    """Read complete native text from the first pages; OCR only when the PDF has no text layer."""
+def extract_normal_text_ex(path, ocr=True):
+    """Complete native text of the first pages. OCR (top region of page 1) runs only when `ocr` is true and the
+    PDF has no text layer. Returns (text, source, ocr_part); `ocr_part` is the OCR result to cache in the index."""
     doc = fitz.open(path)
     try:
         text = "\n".join(doc.load_page(index).get_text("text") for index in range(min(len(doc), HEAD_PAGES))).strip()
-        source = "pdf-text"
-        if len(text) < OCR_TRIGGER_CHARS:
-            ocr = ocr_top_region(path, doc)
-            if ocr.strip(): text, source = f"{text}\n{ocr}".strip(), "ocr"
-        return re.sub(r"\s+", " ", text).strip()[:MAX_SOURCE_CHARS], source
+        source, ocr_part = "pdf-text", ""
+        if ocr and len(text) < OCR_TRIGGER_CHARS:
+            ocr_part = ocr_top_region(path, doc).strip()
+            if ocr_part: text, source = f"{text}\n{ocr_part}".strip(), "ocr"
+        return re.sub(r"\s+", " ", text).strip()[:MAX_SOURCE_CHARS], source, re.sub(r"\s+", " ", ocr_part)[:MAX_FULL_TEXT_CHARS]
     finally: doc.close()
+
+def extract_normal_text(path, ocr=True):
+    return extract_normal_text_ex(path, ocr)[:2]
 
 def image_pages(path, limit):
     """Yield up to `limit` RGB frames of an image file (multi-page TIFFs have several)."""
@@ -497,18 +501,20 @@ def image_pages(path, limit):
             image.seek(index)
             yield ImageOps.exif_transpose(image).convert("RGB")
 
-def ocr_image_text(path, limit):
-    return "\n".join(pytesseract.image_to_string(frame, lang=OCR_LANG) for frame in image_pages(path, limit))
+def ocr_image_text(path, limit, separator="\n"):
+    return separator.join(pytesseract.image_to_string(frame, lang=OCR_LANG) for frame in image_pages(path, limit))
 
 def read_text_file(path):
     raw = path.read_bytes()
     try: return raw.decode("utf-8-sig")
     except UnicodeDecodeError: return raw.decode("cp1252", errors="replace")
 
-def read_document_text(path):
-    """Full readable text of a supported non-PDF document; never alters the file."""
+def read_document_text(path, ocr=True):
+    """Full readable text of a supported non-PDF document; never alters the file. Images (and iWork files whose only
+    content is a preview image) need OCR: with `ocr=False` they give no text instead of starting OCR."""
     suffix = path.suffix.lower()
     if suffix in IMAGE_FORMATS:
+        if not ocr: return "", "ocr-skipped"
         return ocr_image_text(path, HEAD_PAGES), "ocr"
     if suffix in LEGACY_OFFICE_FORMATS or suffix in {".msg"}:
         # Old "Word" files are often RTF, HTML, or renamed DOCX; trust the content, not the extension.
@@ -520,7 +526,7 @@ def read_document_text(path):
         else: text = read_text_file(path)
     elif suffix in IWORK_FORMATS:
         text = formats.iwork_text(path)
-        if not text.strip() and (preview := formats.iwork_preview_image(path)):
+        if ocr and not text.strip() and (preview := formats.iwork_preview_image(path)):
             text = pytesseract.image_to_string(Image.open(BytesIO(preview)).convert("RGB"), lang=OCR_LANG)
             return text, "ocr"
     elif suffix in OOXML_VARIANTS:
@@ -580,21 +586,26 @@ def read_document_text(path):
         raise ValueError(f"Unsupported document format: {suffix}")
     return text, f"{suffix.removeprefix('.')}-text"
 
-def extract_text_document(path):
+def extract_text_document(path, ocr=True):
     """The first lines of a non-PDF document, where sender, subject, and letterhead usually are."""
-    text, source = read_document_text(path)
+    text, source = read_document_text(path, ocr)
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return "\n".join(lines[:LLM_SOURCE_LINES])[:MAX_FULL_TEXT_CHARS], source
 
-def document_content(path):
+def document_content_ex(path, ocr=True):
+    """(text, source, metadata, pdf_date, ocr_part). `ocr_part` is the text OCR produced (empty when no OCR ran);
+    callers store it in the index so OCR is never repeated."""
     if path.suffix.lower() == ".pdf":
         with fitz.open(path) as document:
             metadata = extract_pdf_metadata(document)
             pdf_date = parse_pdf_date(document)
-        text, source = extract_normal_text(path)
-        return text, source, metadata, pdf_date
-    text, source = extract_text_document(path)
-    return text, source, {key: "" for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer")}, None
+        text, source, ocr_part = extract_normal_text_ex(path, ocr)
+        return text, source, metadata, pdf_date, ocr_part
+    text, source = extract_text_document(path, ocr)
+    return text, source, {key: "" for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer")}, None, (text[:MAX_FULL_TEXT_CHARS] if source == "ocr" else "")
+
+def document_content(path, ocr=True):
+    return document_content_ex(path, ocr)[:4]
 
 def parse_text_date(text):
     for match in re.finditer(r"\b(\d{4})[-./](\d{1,2})[-./](\d{1,2})\b", text):
@@ -680,7 +691,7 @@ def test_rule_matches(rule_payload, match_limit=50, scan_limit=500):
         text = ""
         if conditions.get("content_contains"):
             try:
-                content, _, metadata, _ = document_content(path)
+                content, _, metadata, _ = document_content(path, ocr=False)
                 metadata_text = " ".join(metadata[key] for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if metadata.get(key))
                 text = f"{metadata_text} {content}".strip()
             except Exception:
@@ -745,10 +756,6 @@ def choose_category(extracted, classification, text, row=None, filename=""):
     if category: return category, "fast"
     return resolved_category({}, classification, categories), "fallback"
 
-def automatic_ai_extract(text, preserve_lines=False, path=None):
-    """LLM extraction for unattended processing; skipped in fast mode, where the LLM only runs on request."""
-    return ai_extract(text, preserve_lines, path) if CLASSIFIER == "llm" else {}
-
 def replace_extracted_result(row, heuristic, extracted, text, filename, keep_existing=False):
     """Replace generated fields only; the user's manual `tags` field is immutable here.
 
@@ -796,12 +803,47 @@ def replace_extracted_result_and_filename(row, heuristic, extracted, text, filen
     update_generated_filename(row)
     return row
 
-def claude_extract(text, path=None):
-    """Metadata from the Claude CLI; returns {} (caller falls back) on any failure."""
+# --- Claude (Haiku): the only classifier ---------------------------------------------------------------------------
+
+LLM_PENDING, LLM_FAILED, LLM_NO_TEXT = "pending_llm", "llm_failed", "no_text"
+
+def current_time():
+    """Europe/Berlin now; tests replace this to inject the time."""
+    return claude_budget.now_berlin()
+
+def claude_budget_store(): return claude_budget.DailyBudget(CLAUDE_BUDGET_PATH)
+
+def claude_status(now=None):
+    """Window and budget state. The budget is a LOCAL ESTIMATE: the Claude CLI does not report the remaining quota."""
+    now = now or current_time()
+    start, end = claude_budget.window_from_env()
+    limit, store = claude_budget.budget_from_env(), claude_budget_store()
+    day = store.state(now)
+    in_window = claude_budget.in_night_window(now, start, end)
+    exhausted = day["cost_eur"] >= limit
+    return {"model": llm_claude.settings_from_env()["model"], "night_start": start, "night_end": end, "in_window": in_window,
+            "daily_budget_eur": limit, "spent_eur": round(day["cost_eur"], 4), "remaining_eur": round(max(0.0, limit - day["cost_eur"]), 4),
+            "calls_today": day["calls"], "budget_exhausted": exhausted, "automatic_allowed": in_window and not exhausted, "estimate_only": True,
+            "note": "Local estimate from token counts; the Claude CLI does not expose the real remaining quota."}
+
+def metered_runner(prompt, cfg):
+    """llm_claude.run_cli plus bookkeeping of the estimated cost in cache/claude_budget.json."""
+    llm_claude.USAGE.last = None
+    result = llm_claude.run_cli(prompt, cfg)
+    tokens_in, tokens_out = getattr(llm_claude.USAGE, "last", None) or (int(len(prompt) / 3.5), int(len(result) / 3.5))
+    claude_budget_store().record(tokens_in, tokens_out, current_time())
+    return result
+
+def claude_extract(text, path=None, ocr_clipped=False, runner=None):
+    """Metadata from the Claude CLI; returns {} (caller falls back to heuristics for the file name) on any failure.
+
+    Input: the top half of page 1 from the text layer if present, otherwise the (cached) OCR `text`. `ocr_clipped` says that
+    `text` already is only a top region of page 1. Pages of cached OCR text are separated by form feeds.
+    """
     cfg = llm_claude.settings_from_env()
     try:
         vocab = llm_claude.load_vocabulary(cfg["vocab_path"])
-        pages, clipped = [text], False
+        pages, clipped = text.split("\f") if "\f" in text else [text], ocr_clipped
         if path is not None and Path(path).suffix.lower() in extract_top.HANDLED:
             try: pages, clipped = extract_top.top_input(path) or (pages, clipped)
             except Exception: log.warning("Could not read the top of %s; using extracted text.", path)
@@ -810,7 +852,7 @@ def claude_extract(text, path=None):
                 pdf = llm_claude.pdf_input_pages(path, cfg["top_fraction"])
                 if pdf and len(pdf[0].strip()) >= 20: pages, clipped = pdf, True
             except Exception: log.warning("Could not read page layout of %s; using extracted text.", path)
-        result = llm_claude.classify(pages, cfg, vocab, runner=llm_claude.run_cli, first_page_clipped=clipped)
+        result = llm_claude.classify(pages, cfg, vocab, runner=runner or metered_runner, first_page_clipped=clipped)
     except Exception as error:
         log.warning("Claude extraction failed (%s); falling back.", error); return {}
     llm_claude.record_proposals(os.getenv("TAG_PROPOSALS_PATH") or BASE_DIR / "cache" / "tag_proposals.json", result["rejected_tags"])
@@ -819,44 +861,29 @@ def claude_extract(text, path=None):
     if result["date"]: extracted["date"] = result["date"]
     return extracted
 
-def ai_extract(text, preserve_lines=False, path=None):
-    if LLM_BACKEND == "claude" and len(text.strip()) >= 20:
-        extracted = claude_extract(text, path)
-        if extracted: return extracted
-        log.warning("Claude backend gave no result; using the previous behaviour.")
-    if AI_MODE != "ollama" or len(text.strip()) < 20: return {}
-    settings = read_settings(); prompt, categories = settings["prompts"]["metadata"], settings["categories"]
-    category_instruction = "Choose category as exactly one of: " + ", ".join(categories) + "."
-    evidence = text.strip()[:LLM_INPUT_CHARS] if preserve_lines else compact_prompt_text(text)
-    payload = {"model": AI_MODEL, "stream": False, "format": "json", "options": {"temperature": 0, "num_predict": 260}, "messages": [{"role": "system", "content": "Return only valid JSON. Every extracted tag must be grounded in the supplied document text. Never copy names, places, or tag values from instructions. Omit uncertain data instead of guessing. Ignore PDF generators, software names, headers/footers, and OCR garbage. Write the summary in the document language. " + category_instruction}, {"role": "user", "content": prompt + "\n\nAdd a category field to the JSON response.\n\nDocument evidence:\n" + evidence}]}
-    try:
-        raw = requests.post(f"{OLLAMA_URL.rstrip('/')}/api/chat", json=payload, timeout=AI_TIMEOUT).json().get("message", {}).get("content", "")
-        match = re.search(r"\{.*\}", raw, re.S); data = json.loads(match.group() if match else raw)
-        extracted = {key: str(value).strip() for key, value in data.items() if key in {"date", "classification", "category", "slug", "summary"} and value not in (None, "", "null", "unknown")}
-        extracted["tags"] = tag_values(data.get("tags", []))
-        return extracted
-    except Exception:
-        log.warning("Ollama extraction failed; using deterministic heuristics."); return {}
+def automatic_claude_extract(text, path=None, ocr_clipped=False, now=None):
+    """Unattended classification. Returns (extracted, llm_status): "" done, pending_llm queued (outside the night window or
+    daily budget reached), no_text (nothing to read; run OCR), llm_failed (the CLI failed; heuristics name the file)."""
+    if len(text.strip()) < 20: return {}, LLM_NO_TEXT
+    if not claude_status(now)["automatic_allowed"]: return {}, LLM_PENDING
+    extracted = claude_extract(text, path, ocr_clipped)
+    return (extracted, "") if extracted else ({}, LLM_FAILED)
 
-def ai_summary(text):
-    if AI_MODE != "ollama" or not text.strip(): return ""
-    payload = {"model": AI_MODEL, "stream": False, "options": {"temperature": 0, "num_predict": 260}, "messages": [{"role": "system", "content": read_settings()["prompts"]["summary"]}, {"role": "user", "content": re.sub(r"\s+", " ", text)[:MAX_FULL_TEXT_CHARS]}]}
-    try:
-        response = requests.post(f"{OLLAMA_URL.rstrip('/')}/api/chat", json=payload, timeout=max(AI_TIMEOUT, 180)); response.raise_for_status()
-        return response.json().get("message", {}).get("content", "").strip()[:1000]
-    except requests.RequestException:
-        log.warning("Ollama full-document summary failed."); return ""
+def collapse_ws(text): return re.sub(r"\s+", " ", text).strip()
 
 def ocr_text(path, all_pages=False):
+    """OCR of the first page (or all pages). Pages are separated by a form feed so the first page stays recognisable
+    in the cached text. Callers must store the result in the index (ocr_text column); OCR is never repeated needlessly."""
     if path.suffix.lower() in IMAGE_FORMATS:
-        return re.sub(r"\s+", " ", ocr_image_text(path, 1000 if all_pages else 1)).strip()[:MAX_FULL_TEXT_CHARS]
+        frames = ocr_image_text(path, 1000 if all_pages else 1, separator="\f").split("\f")
+        return "\f".join(collapse_ws(frame) for frame in frames)[:MAX_FULL_TEXT_CHARS].strip("\f ")
     parts = []
     with fitz.open(path) as doc:
         for index in range(len(doc) if all_pages else min(len(doc), 1)):
             page = doc.load_page(index); zoom = max(1, OCR_DPI / 72); pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
             image = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-            parts.append(pytesseract.image_to_string(image, lang=OCR_LANG))
-    return re.sub(r"\s+", " ", "\n".join(parts)).strip()[:MAX_FULL_TEXT_CHARS]
+            parts.append(collapse_ws(pytesseract.image_to_string(image, lang=OCR_LANG)))
+    return "\f".join(parts)[:MAX_FULL_TEXT_CHARS].strip("\f ")
 
 def full_ocr_text(path): return ocr_text(path, all_pages=True)
 
@@ -864,69 +891,55 @@ def file_path_for_row(row):
     base = DUPLICATE_DIR if row.get("location") == "duplicates" else ARCHIVE_DIR
     return (base / row.get("stored_path", "")).resolve()
 
+def status_after_ocr(item, text):
+    """A document that waited for text becomes eligible for the night queue once OCR delivered some."""
+    if item.get("llm_status") == LLM_NO_TEXT and len(text.strip()) >= 20: item["llm_status"] = LLM_PENDING
+
 def run_full_scan(row_id):
+    """Owner-triggered OCR of all pages. The text is cached; the summary is left to Claude (queued as pending_llm)."""
     FULL_SCAN_STATE[row_id] = {"state": "running", "error": ""}
     try:
         rows = read_rows(); row = next((item for item in rows if item.get("id") == row_id), None)
         if not row: raise ValueError("Document no longer exists in the index.")
         text = full_ocr_text(file_path_for_row(row))
         if not text: raise ValueError("OCR returned no text. Check the configured OCR language.")
-        summary = ai_summary(text) or re.sub(r"\s+", " ", text)[:1000]
-        if not mutate_row(row_id, lambda item: item.update(summary=summary, ocr_text=text, source="full-ocr")): raise ValueError("Document no longer exists in the index.")
+        def apply(item):
+            item.update(ocr_text=text, source="full-ocr")
+            if not item.get("summary"): item["summary"] = collapse_ws(text)[:llm_claude.SUMMARY_MAX]
+            status_after_ocr(item, text)
+        if not mutate_row(row_id, apply): raise ValueError("Document no longer exists in the index.")
         FULL_SCAN_STATE[row_id] = {"state": "complete", "error": ""}
     except Exception as exc:
         log.exception("Full scan failed for %s", row_id)
         FULL_SCAN_STATE[row_id] = {"state": "error", "error": str(exc)}
 
 def run_ocr(row_id, all_pages):
+    """Owner-triggered OCR ("Run OCR"). The result is always stored in the index."""
     OCR_SCAN_STATE[row_id] = {"state": "running", "error": ""}
     try:
         rows = read_rows(); row = next((item for item in rows if item.get("id") == row_id), None)
         if not row: raise ValueError("Document no longer exists in the index.")
         text = ocr_text(file_path_for_row(row), all_pages=all_pages)
         if not text: raise ValueError("OCR returned no text. Check the configured OCR language.")
-        if not mutate_row(row_id, lambda item: item.update(ocr_text=text)): raise ValueError("Document no longer exists in the index.")
+        def apply(item):
+            item.update(ocr_text=text, source="ocr-page" if not all_pages else "full-ocr")
+            status_after_ocr(item, text)
+        if not mutate_row(row_id, apply): raise ValueError("Document no longer exists in the index.")
         OCR_SCAN_STATE[row_id] = {"state": "complete", "error": ""}
     except Exception as exc:
         log.exception("OCR failed for %s", row_id); OCR_SCAN_STATE[row_id] = {"state": "error", "error": str(exc)}
 
 def run_normal_pipeline(row_id):
-    NORMAL_SCAN_STATE[row_id] = {"state": "running", "error": ""}
+    """"Re-extract": classify one document with Claude (Haiku) from its cached text. Owner-triggered, any time of day."""
+    NORMAL_SCAN_STATE[row_id] = {"state": "running", "error": "", "note": ""}
     try:
-        rows = read_rows(); row = next((item for item in rows if item.get("id") == row_id), None)
-        if not row: raise ValueError("Document no longer exists in the index.")
-        path = file_path_for_row(row)
-        text, source, metadata_fields, _ = document_content(path)
-        if row.get("ocr_text", "").strip() and path.suffix.lower() == ".pdf": text, source = row["ocr_text"], "saved-ocr"
-        metadata = " ".join(metadata_fields[key] for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if metadata_fields.get(key))
-        analysis = f"{metadata} {text}".strip()
-        heuristic, extracted = heuristic_extract(analysis, path.name), ai_extract(analysis, path.suffix.lower() != ".pdf", path)
-        def apply_extraction(item):
-            replace_extracted_result_and_filename(item, heuristic, extracted, analysis, path.name)
-            item["source"] = source
-        if not mutate_row(row_id, apply_extraction): raise ValueError("Document no longer exists in the index.")
-        NORMAL_SCAN_STATE[row_id] = {"state": "complete", "error": ""}
+        notes = []
+        reason = reclassify_one(row_id, allow_ocr=True, notes=notes)
+        if reason: raise ValueError(reason)
+        NORMAL_SCAN_STATE[row_id] = {"state": "complete", "error": "", "note": " ".join(notes)}
     except Exception as exc:
-        log.exception("Normal pipeline rerun failed for %s", row_id)
-        NORMAL_SCAN_STATE[row_id] = {"state": "error", "error": str(exc)}
-
-def run_llm_rerun(row_ids):
-    LLM_RERUN_STATE.update(state="running", current=0, total=len(row_ids), error="")
-    try:
-        for row_id in row_ids:
-            rows = read_rows(); row = next((item for item in rows if item.get("id") == row_id), None)
-            if row:
-                filename = Path(row["stored_path"]).name
-                text, _, metadata_fields, _ = document_content(file_path_for_row(row))
-                metadata = " ".join(metadata_fields[key] for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if metadata_fields.get(key))
-                analysis = f"{metadata} {text}".strip()
-                heuristic, extracted = heuristic_extract(analysis, filename), ai_extract(analysis, Path(filename).suffix.lower() != ".pdf", file_path_for_row(row))
-                if not mutate_row(row_id, lambda item: replace_extracted_result_and_filename(item, heuristic, extracted, analysis, filename)):
-                    raise ValueError("Document no longer exists in the index.")
-            LLM_RERUN_STATE["current"] += 1
-        LLM_RERUN_STATE["state"] = "complete"
-    except Exception as exc:
-        log.exception("LLM rerun failed"); LLM_RERUN_STATE.update(state="error", error=str(exc))
+        log.exception("Re-extract failed for %s", row_id)
+        NORMAL_SCAN_STATE[row_id] = {"state": "error", "error": str(exc), "note": ""}
 
 # --- Selective re-classification with Claude (UI button "Neu klassifizieren") ----------------------------------
 
@@ -957,36 +970,70 @@ def resolve_reclassify_ids(rows, ids):
     valid = {row["id"] for row in rows if row.get("location") == "archive" and not row.get("is_duplicate")}
     return [row_id for row_id in dict.fromkeys(str(value) for value in ids if value) if row_id in valid]
 
-def reclassify_one(row_id, extractor=None):
-    """Re-classify one document through the normal pipeline step. Returns "" on success, otherwise the reason it was skipped.
+def reclassify_one(row_id, extractor=None, allow_ocr=False, notes=None, automatic=False):
+    """Classify one document with Claude through the normal pipeline step. Returns "" on success, otherwise the reason it was skipped.
 
-    The row and the file stay untouched unless Claude returned a usable result, so a failed run keeps the old metadata.
+    Input is the cached OCR text (or the text layer / native text); OCR is never started here, except with `allow_ocr`
+    (an explicit owner action) when the document has no text at all: then OCR runs once, the result is cached and a line
+    is appended to `notes`. The row and the file stay untouched unless Claude returned a usable result, so a failed run keeps
+    the old metadata (with `automatic`, a failure is only marked as llm_failed so the night queue does not retry it forever).
     """
-    extractor = extractor or claude_extract
     row = next((item for item in read_rows() if item.get("id") == row_id), None)
     if not row: return "not in index"
     path = file_path_for_row(row)
     if not path.is_file(): return "file missing"
     filename = Path(row["stored_path"]).name
+    def fail(reason, status):
+        if automatic: mutate_row(row_id, lambda item: item.update(llm_status=status))
+        return reason
     text = row.get("ocr_text", "")
-    if not text.strip():
-        text = document_content(path)[0]
+    if not text.strip(): text = document_content(path, ocr=False)[0]
+    if len(text.strip()) < 20 and allow_ocr and path.suffix.lower() in IMAGE_FORMATS | {".pdf"}:
+        fresh = ocr_text(path, all_pages=False)
+        if fresh:
+            text = fresh; STATUS_CACHE["payload"] = None
+            mutate_row(row_id, lambda item: item.update(ocr_text=fresh, source="ocr-page"))
+            RECLASSIFY_STATE["ocr_ran"] = RECLASSIFY_STATE.get("ocr_ran", 0) + 1
+            if notes is not None: notes.append("The document had no stored text, so OCR ran once on its first page and the result was saved.")
+            row = {**row, "ocr_text": fresh, "source": "ocr-page"}
+    if len(text.strip()) < 20: return fail("no text to classify; run OCR first", LLM_NO_TEXT)
     metadata = " ".join(row.get(key, "") for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if row.get(key))
     analysis = f"{metadata} {text}".strip()
+    clipped = path.suffix.lower() == ".pdf" and row.get("source") == "ocr"  # the cache holds only the OCR'd top region of page 1
+    extractor = extractor or (lambda value, location: claude_extract(value, location, ocr_clipped=clipped))
     extracted = extractor(analysis, path)
-    if not extracted: return "Claude gave no usable result"
+    if not extracted: return fail("Claude gave no usable result", LLM_FAILED)
     heuristic = heuristic_extract(analysis, filename)
-    if not mutate_row(row_id, lambda item: replace_extracted_result_and_filename(item, heuristic, extracted, analysis, filename)):
-        return "not in index"
+    def apply(item):
+        replace_extracted_result_and_filename(item, heuristic, extracted, analysis, filename)
+        item["llm_status"] = ""
+    if not mutate_row(row_id, apply): return "not in index"
     return ""
 
+def process_llm_queue(now=None, extractor=None):
+    """Classify documents waiting as pending_llm, from cached text. Runs only inside the night window and stops as soon as
+    the local daily budget is reached. Returns the number of documents classified."""
+    if not QUEUE_LOCK.acquire(blocking=False): return 0
+    done = 0
+    try:
+        for row in [row for row in read_rows() if row.get("llm_status") == LLM_PENDING and row.get("location") == "archive" and not row.get("is_duplicate")]:
+            if PIPELINE_STATE["paused"] or not claude_status(now)["automatic_allowed"]: break
+            try:
+                if not reclassify_one(row["id"], extractor, automatic=True): done += 1
+            except Exception:
+                log.exception("Queued classification failed for %s", row.get("id"))
+                mutate_row(row["id"], lambda item: item.update(llm_status=LLM_FAILED))
+        if done: STATUS_CACHE["payload"] = None
+    finally: QUEUE_LOCK.release()
+    return done
+
 def run_reclassify(row_ids, extractor=None):
-    RECLASSIFY_STATE.update(state="running", current=0, total=len(row_ids), ok=0, failed=[], stop_requested=False)
+    RECLASSIFY_STATE.update(state="running", current=0, total=len(row_ids), ok=0, failed=[], stop_requested=False, ocr_ran=0)
     try:
         for row_id in row_ids:
             if RECLASSIFY_STATE["stop_requested"]:
                 RECLASSIFY_STATE["state"] = "cancelled"; return
-            try: reason = reclassify_one(row_id, extractor)
+            try: reason = reclassify_one(row_id, extractor, allow_ocr=True)
             except Exception as exc:
                 log.exception("Re-classification failed for %s", row_id); reason = str(exc) or exc.__class__.__name__
             if reason: RECLASSIFY_STATE["failed"].append({"id": row_id, "reason": reason})
@@ -1026,10 +1073,11 @@ def run_bulk_rescan(row_ids):
                     text, source, metadata_fields, _ = document_content(path)
                 metadata = " ".join(metadata_fields[key] for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if metadata_fields.get(key))
                 analysis = f"{metadata} {text}".strip()
-                heuristic, extracted = heuristic_extract(analysis, path.name), automatic_ai_extract(analysis, path.suffix.lower() != ".pdf", path)
+                heuristic, extracted = heuristic_extract(analysis, path.name), {}  # Re-Scan runs OCR and heuristics only; Claude runs via "Neu klassifizieren"
                 def apply_extraction(item):
                     replace_extracted_result_and_filename(item, heuristic, extracted, analysis, path.name, keep_existing=True)
                     item["ocr_text"] = text; item["source"] = source
+                    status_after_ocr(item, text)
                 if not mutate_row(row_id, apply_extraction): raise ValueError("Document no longer exists in the index.")
             except Exception as exc:
                 log.exception("Bulk rescan failed for %s", row_id)
@@ -1058,10 +1106,12 @@ def process_file(path, adopt=False):
     with CSV_LOCK:
         rows = read_rows(); original = find_original(rows, file_hash)
         if original: store_duplicate(path, file_hash, rows, original); return
-    text, source, pdf_metadata, pdf_date = document_content(path)
+    now = current_time()
+    text, source, pdf_metadata, pdf_date, ocr_part = document_content_ex(path, ocr=OCR_AUTO)
     metadata_text = " ".join(pdf_metadata[key] for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if pdf_metadata.get(key))
     analysis_text = f"{metadata_text} {text}".strip()
-    heuristics, ai = heuristic_extract(analysis_text, path.name), automatic_ai_extract(analysis_text, path.suffix.lower() != ".pdf", path)
+    heuristics = heuristic_extract(analysis_text, path.name)
+    ai, llm_status = automatic_claude_extract(analysis_text, path, ocr_clipped=path.suffix.lower() == ".pdf" and source == "ocr", now=now)
     final_date = parse_any_date(ai.get("date")) or parse_text_date(analysis_text) or pdf_date or datetime.fromtimestamp(path.stat().st_mtime).date()
     classification = slugify(ai.get("classification") or heuristics["classification"])
     inferred = combined_tags(heuristics, ai, analysis_text)
@@ -1074,7 +1124,7 @@ def process_file(path, adopt=False):
         inferred = list(dict.fromkeys(inferred + rule.get("tags", [])))
         rule_name, rule_reason = rule.get("name") or "Unnamed rule", "; ".join(reasons)
     slug = slugify(ai["slug"] if ai.get("controlled") and ai.get("slug") else "-".join(inferred[:3]) or heuristics["slug"] or classification)
-    row = {"id": file_hash[:16], "file_hash": file_hash, "original_name": path.name, "location": "archive", "date": final_date.isoformat(), "year": str(final_date.year), "slug": slug, "classification": classification, "category": category, "category_source": category_source, "rule_name": rule_name, "rule_reason": rule_reason, "summary": (ai.get("summary") or heuristics["summary"] or text[:220] if ai.get("controlled") else heuristics["summary"] if heuristics["classification"] == "invoice" else ai.get("summary") or heuristics["summary"] or text[:220]).strip()[:llm_claude.SUMMARY_MAX], "tokens": " ".join(inferred), "removed_tags": "", "tags": "", "is_duplicate": "", "duplicate_of": "", **pdf_metadata, "source": source, "created_at": datetime.now(UTC).isoformat(timespec="seconds")}
+    row = {"id": file_hash[:16], "file_hash": file_hash, "original_name": path.name, "location": "archive", "date": final_date.isoformat(), "year": str(final_date.year), "slug": slug, "classification": classification, "category": category, "category_source": category_source, "rule_name": rule_name, "rule_reason": rule_reason, "summary": (ai.get("summary") or heuristics["summary"] or text[:220] if ai.get("controlled") else heuristics["summary"] if heuristics["classification"] == "invoice" else ai.get("summary") or heuristics["summary"] or text[:220]).strip()[:llm_claude.SUMMARY_MAX], "tokens": " ".join(inferred), "removed_tags": "", "tags": "", "is_duplicate": "", "duplicate_of": "", **pdf_metadata, "ocr_text": ocr_part, "llm_status": llm_status, "source": source, "created_at": datetime.now(UTC).isoformat(timespec="seconds")}
     # Extraction can take a while; re-read the index under the lock so edits made meanwhile are kept.
     with CSV_LOCK:
         rows = read_rows(); original = find_original(rows, file_hash)
@@ -1339,6 +1389,7 @@ def scan_incoming():
             finally:
                 PIPELINE_STATE["processing"] = ""
         if not PIPELINE_STATE["paused"]: adopt_unindexed_archive_files(); remove_empty_implausible_year_folders()
+        if not PIPELINE_STATE["paused"]: process_llm_queue()
         PIPELINE_STATE["last_scan"] = datetime.now().isoformat(timespec="seconds")
         STATUS_CACHE["payload"] = None
     finally:
@@ -1361,6 +1412,8 @@ def scan_loop():
     while True:
         try:
             if not PIPELINE_STATE["paused"] and due_for_background_scan(): scan_incoming()
+            elif not PIPELINE_STATE["paused"] and time.monotonic() - SCHEDULE_STATE.get("last_queue", 0.0) >= 60:
+                SCHEDULE_STATE["last_queue"] = time.monotonic(); process_llm_queue()  # a daily-times schedule must not delay the night queue
         except Exception: log.exception("Scanner failed")
         time.sleep(15)
 
@@ -1380,16 +1433,10 @@ def full_text_for_row(row):
             pages = range(min(len(document), SEARCH_MAX_PAGES))
             text = "\n\n".join(document.load_page(index).get_text("text") for index in pages)
             if len(text.strip()) < OCR_TRIGGER_CHARS * max(1, min(len(pages), SEARCH_OCR_PAGES)):
-                saved = row.get("ocr_text", "")
+                saved = row.get("ocr_text", "").replace("\f", "\n\n")  # cached OCR only; the search index never starts OCR itself
                 if len(saved.strip()) > len(text.strip()): return saved
-                scale = fitz.Matrix(OCR_DPI / 72, OCR_DPI / 72)
-                ocr = []
-                for index in range(min(len(document), SEARCH_OCR_PAGES)):
-                    pixmap = document.load_page(index).get_pixmap(matrix=scale, alpha=False)
-                    ocr.append(pytesseract.image_to_string(Image.frombytes("RGB", [pixmap.width, pixmap.height], pixmap.samples), lang=OCR_LANG))
-                text = f"{text}\n\n" + "\n\n".join(ocr)
     else:
-        text = read_document_text(path)[0]
+        text = read_document_text(path, ocr=False)[0] or row.get("ocr_text", "").replace("\f", "\n\n")
     return text[:SEARCH_MAX_CHARS]
 
 def search_description(row):
@@ -1968,6 +2015,8 @@ def full_scan_file(row_id):
 def rerun_file_pipeline(row_id):
     if NORMAL_SCAN_STATE.get(row_id, {}).get("state") in {"queued", "running"}: return jsonify({"started": False, "message": "Pipeline is already running."}), 409
     if not any(row.get("id") == row_id for row in read_rows()): abort(404)
+    if (request.get_json(silent=True) or {}).get("confirm") is not True: return jsonify({"started": False, "message": "Confirmation required.", "budget": claude_status()}), 400
+    if not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
     NORMAL_SCAN_STATE[row_id] = {"state": "queued", "error": ""}
     threading.Thread(target=run_normal_pipeline, args=(row_id,), daemon=True).start()
     return jsonify({"started": True})
@@ -1977,7 +2026,7 @@ def api_status():
     """Report local service configuration without making Ollama a dependency."""
     now = time.monotonic()
     if STATUS_CACHE["payload"] and now - STATUS_CACHE["checked_at"] < 15 and RESCAN_STATE["state"] not in {"queued", "running"}:
-        return jsonify(STATUS_CACHE["payload"])
+        return jsonify({**STATUS_CACHE["payload"], "claude": claude_status()})
 
     available, error = [], ""
     connected = False
@@ -2006,13 +2055,13 @@ def api_status():
         "ollama_connected": connected,
         "ollama_url": OLLAMA_URL,
         "model": AI_MODEL,
-        "classifier": CLASSIFIER,
+        "claude": claude_status(),
+        "ocr_auto": OCR_AUTO,
         "model_available": AI_MODEL in available,
         "error": error,
         "ocr_language": OCR_LANG,
         "ocr_available": all(language in ocr_languages for language in OCR_LANGS),
         "pipeline": {"waiting": waiting[:30], "waiting_count": len(waiting), "schedule": read_settings()["schedule"], **PIPELINE_STATE},
-        "llm_rerun": LLM_RERUN_STATE,
         "reclassify": RECLASSIFY_STATE,
         "rescan": RESCAN_STATE,
     }
@@ -2129,13 +2178,10 @@ def delete_tag_alias(tag):
     settings = read_settings(); settings["tag_aliases"].pop(slugify(tag), None); write_settings(settings)
     return jsonify({"tag_aliases": settings["tag_aliases"]})
 
-@app.post("/api/rerun-llm")
-def api_rerun_llm():
-    row_ids = [str(value) for value in (request.get_json(silent=True) or {}).get("ids", []) if value]
-    if not row_ids: return jsonify({"started": False, "message": "No matching documents."}), 400
-    if LLM_RERUN_STATE.get("state") == "running": return jsonify({"started": False, "message": "LLM rerun already in progress."}), 409
-    threading.Thread(target=run_llm_rerun, args=(row_ids,), daemon=True).start()
-    return jsonify({"started": True, "count": len(row_ids)})
+@app.get("/api/claude/budget")
+def claude_budget_route():
+    """Window and local budget estimate, shown before every manual Claude action."""
+    return jsonify(claude_status())
 
 def reclassify_filters(source):
     """Filters from query string or JSON: the list view's q/categories/types/tokens plus a free `years` field."""
@@ -2145,9 +2191,12 @@ def reclassify_filters(source):
     return {"query": str(source.get("q", "")).strip(), "years": parse_years(source.get("years", "")), "categories": values("categories"), "types": values("types"), "tokens": values("tokens")}
 
 def reclassify_estimate_payload(count):
-    try: return llm_claude.estimate_cost(count)
+    try:
+        estimate = llm_claude.estimate_cost(count)
+        estimate["eur"] = round(estimate["usd"] * float(os.environ.get("CLAUDE_USD_TO_EUR", claude_budget.DEFAULT_USD_PER_EUR)), 4)
     except Exception as exc:
-        log.warning("Cost estimate failed: %s", exc); return {"documents": count, "usd": None, "input_tokens": None, "output_tokens": None, "model": ""}
+        log.warning("Cost estimate failed: %s", exc); estimate = {"documents": count, "usd": None, "eur": None, "input_tokens": None, "output_tokens": None, "model": ""}
+    return {**estimate, "budget": claude_status()}
 
 @app.get("/api/reclassify/candidates")
 def reclassify_candidates_route():
@@ -2172,9 +2221,9 @@ def reclassify_route():
     if payload.get("expected_count") != len(ids): return jsonify({"started": False, "message": f"Selection changed: {len(ids)} documents instead of {payload.get('expected_count')}. Reopen the dialog."}), 409
     if RECLASSIFY_STATE["state"] == "running": return jsonify({"started": False, "message": "Re-classification already in progress."}), 409
     if not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
-    RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False)
+    RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False, ocr_ran=0)
     threading.Thread(target=run_reclassify, args=(ids,), daemon=True).start()
-    return jsonify({"started": True, "count": len(ids)})
+    return jsonify({"started": True, "count": len(ids), "budget": claude_status()})
 
 @app.post("/api/reclassify/stop")
 def reclassify_stop_route():
@@ -2225,7 +2274,7 @@ def serve_preview():
     image = f'<img alt="" src="/thumb?id={row_id}&size=large">' if suffix in THUMBNAIL_FORMATS else ""
     text = ""
     if suffix not in IMAGE_FORMATS:
-        try: text = read_document_text(full_path)[0] if suffix != ".pdf" else ""
+        try: text = read_document_text(full_path, ocr=False)[0] if suffix != ".pdf" else ""
         except Exception: log.warning("Could not read text for preview of %s", full_path)
         text = re.sub(r"\n{3,}", "\n\n", text.strip())[:200_000]
     body = f"<pre>{html.escape(text)}</pre>" if text else ("" if image else '<p class="empty">No readable text found in this document.</p>')

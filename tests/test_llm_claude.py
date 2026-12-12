@@ -177,7 +177,7 @@ class Classify(unittest.TestCase):
 
 
 class AppFallback(unittest.TestCase):
-    """The pipeline must keep working when the CLI fails: ai_extract falls back to the old behaviour."""
+    """The pipeline must keep working when the CLI fails: claude_extract returns {} so the caller falls back to heuristics for the file name."""
 
     @classmethod
     def setUpClass(cls):
@@ -192,18 +192,26 @@ class AppFallback(unittest.TestCase):
     @classmethod
     def tearDownClass(cls): cls.tmp.cleanup()
 
+    def setUp(self):
+        patcher = mock.patch.object(self.app, "CLAUDE_BUDGET_PATH", Path(self.tmp.name) / "budget.json"); patcher.start(); self.addCleanup(patcher.stop)
+
+    def test_default_model_is_haiku_4_5(self):
+        self.assertEqual("claude-haiku-4-5", lc.settings_from_env({})["model"])
+        self.assertEqual("claude-haiku-5-5", lc.settings_from_env({"CLAUDE_MODEL": "claude-haiku-5-5"})["model"])
+        self.assertEqual("claude-haiku-4-5", lc.settings_from_env({"CLAUDE_MODEL": " "})["model"])
+
     def test_cli_failure_falls_back_without_raising(self):
-        with mock.patch.object(self.app, "LLM_BACKEND", "claude"), fake_cli("", 1, "boom"):
-            self.assertEqual({}, self.app.ai_extract("Rechnung Nr. 12 der Firma Muster GmbH " * 3))
+        with fake_cli("", 1, "boom"):
+            self.assertEqual({}, self.app.claude_extract("Rechnung Nr. 12 der Firma Muster GmbH " * 3))
 
     def test_bad_json_falls_back(self):
-        with mock.patch.object(self.app, "LLM_BACKEND", "claude"), fake_cli(json.dumps({"result": "oops"})):
-            self.assertEqual({}, self.app.ai_extract("Rechnung Nr. 12 der Firma Muster GmbH " * 3))
+        with fake_cli(json.dumps({"result": "oops"})):
+            self.assertEqual({}, self.app.claude_extract("Rechnung Nr. 12 der Firma Muster GmbH " * 3))
 
     def test_success_is_controlled(self):
-        with mock.patch.object(self.app, "LLM_BACKEND", "claude"), fake_cli(json.dumps({"result": json.dumps({**GOOD, "tags": GOOD["tags"] + ["firma-xyz"]})})), \
+        with fake_cli(json.dumps({"result": json.dumps({**GOOD, "tags": GOOD["tags"] + ["firma-xyz"]})})), \
              mock.patch.dict("os.environ", {"TAG_PROPOSALS_PATH": str(Path(self.tmp.name) / "p.json")}):
-            out = self.app.ai_extract("Allianz Hausrat Beitragsanpassung " * 5)
+            out = self.app.claude_extract("Allianz Hausrat Beitragsanpassung " * 5)
         self.assertTrue(out["controlled"]); self.assertEqual("insurance", out["category"]); self.assertEqual("2024-03-05", out["date"])
         self.assertEqual(out["tags"], self.app.combined_tags({"tags": ["noise"]}, out, ""))
         self.assertIn("firma-xyz", json.loads((Path(self.tmp.name) / "p.json").read_text()))

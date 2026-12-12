@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import unicodedata
 from datetime import date
 from pathlib import Path
@@ -17,10 +18,14 @@ from pathlib import Path
 log = logging.getLogger("doggs.claude")
 
 DEFAULT_VOCAB_PATH = Path(__file__).resolve().parent / "config" / "tags.json"
+DEFAULT_MODEL = "claude-haiku-4-5"  # the newest Haiku (claude-haiku-5-5) can be set with CLAUDE_MODEL
 MAX_TAGS_HARD = 6
 SUMMARY_MAX = 300
 SLUG_MAX = 60
 PROPOSAL_LIMIT = 200  # distinct rejected tags kept for owner review; the file never grows beyond this
+
+
+USAGE = threading.local()  # (input_tokens, output_tokens) of the last run_cli call in this thread, from the CLI report
 
 
 class ClaudeError(Exception):
@@ -31,7 +36,7 @@ def settings_from_env(env=None):
     env = os.environ if env is None else env
     return {
         "bin": env.get("CLAUDE_BIN", "claude").strip() or "claude",
-        "model": env.get("CLAUDE_MODEL", "haiku").strip() or "haiku",
+        "model": env.get("CLAUDE_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL,
         "timeout": int(env.get("CLAUDE_TIMEOUT", "90")),
         "budget": int(env.get("CLAUDE_INPUT_CHARS", "6000")),
         "top_fraction": min(1.0, max(0.1, float(env.get("CLAUDE_TOP_FRACTION", "0.5")))),
@@ -244,6 +249,7 @@ def estimate_cost(count, cfg=None, vocab=None, usd_per_mtok_in=None, usd_per_mto
 
 def run_cli(prompt, cfg):
     """Run `claude -p` with the prompt on stdin and return the model's text. Raises ClaudeError."""
+    USAGE.last = None
     cmd = [cfg["bin"], "-p", "--model", cfg["model"], "--output-format", "json", "--tools", "",
            "--no-session-persistence", "--disable-slash-commands"]
     try:
@@ -256,6 +262,11 @@ def run_cli(prompt, cfg):
     except ValueError as error: raise ClaudeError("claude CLI output is not JSON") from error
     if not isinstance(envelope, dict) or envelope.get("is_error") or not isinstance(envelope.get("result"), str):
         raise ClaudeError("claude CLI reported an error or no result")
+    usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else {}
+    try:
+        tokens_in = sum(int(usage.get(key) or 0) for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        USAGE.last = (tokens_in, int(usage.get("output_tokens") or 0)) if tokens_in or usage.get("output_tokens") else None
+    except (TypeError, ValueError): USAGE.last = None
     return envelope["result"]
 
 

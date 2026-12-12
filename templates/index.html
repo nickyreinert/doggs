@@ -85,7 +85,7 @@
         <div class="preview-head-actions">
           <div class="editor-actions" id="editorActions" hidden>
             <button type="button" class="button primary" id="saveDetails">Save</button>
-            <button type="button" class="button" id="runLlm" title="Re-run LLM extraction for this document"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg><span>Re-extract</span></button>
+            <button type="button" class="button" id="runLlm" title="Re-run the Claude (Haiku) classification for this document; asks for confirmation and shows the remaining local budget estimate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg><span>Re-extract</span></button>
             <a class="icon-button" id="openOriginal" target="_blank" rel="noopener" title="Open original in a new tab" aria-label="Open original in a new tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
           </div>
           <button type="button" class="icon-button" id="closePreview" title="Close preview (Esc)" aria-label="Close preview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -211,6 +211,7 @@
           <input id="generalArchive" placeholder="./archive">
           <p class="setting-hint">Processed documents are filed here in one folder per year.</p>
         </div>
+          <label class="toggle" for="generalOcrAuto" title="Off: OCR runs only when you start it (Run OCR, Re-scan all, full scan)."><input id="generalOcrAuto" type="checkbox"><span><strong>Automatic OCR for new documents</strong><small>When off, scans without a text layer wait until you run OCR yourself. Existing OCR results are always kept in the index.</small></span></label>
           <label class="toggle" for="generalRecursive"><input id="generalRecursive" type="checkbox"><span><strong>Scan subfolders</strong><small>Also pick up documents in folders below the incoming folder.</small></span></label>
         </div>
         <div class="settings-card">
@@ -260,17 +261,13 @@
         </div>
       </section>
       <section class="settings-pane" data-pane="ai" hidden>
-        <div class="pane-head"><h3>AI &amp; classification</h3><p>Everything runs locally. The fast classifier files new documents instantly; the LLM is used for summaries and on “Re-extract”.</p></div>
+        <div class="pane-head"><h3>AI &amp; classification</h3><p>Every document is classified by Claude (Haiku) from the top half of its first page, automatically only in the night window and within the daily budget (see <code>CLAUDE_*</code> in <code>.env</code>), and at any time on “Re-extract” or “Neu klassifizieren”. Ollama is only used for search embeddings.</p></div>
         <div class="settings-card">
           <h4>Classification</h4>
           <div class="setting-grid two">
         <div class="setting">
           <label for="generalAiMode">Metadata extraction<span class="lock-badge" hidden>.env</span></label>
           <select id="generalAiMode"><option value="ollama">Ollama (local LLM)</option><option value="heuristic">Heuristics only</option></select>
-        </div>
-        <div class="setting">
-          <label for="generalClassifier">New documents<span class="lock-badge" hidden>.env</span></label>
-          <select id="generalClassifier"><option value="fast">Fast classifier · LLM on request</option><option value="llm">LLM for every document</option></select>
         </div>
           </div>
         </div>
@@ -285,7 +282,7 @@
         <div class="setting">
           <label for="generalAiModel">Language model<span class="lock-badge" hidden>.env</span></label>
           <select id="generalAiModel"></select>
-          <p class="setting-hint">Used for summaries and Re-extract.</p>
+          <p class="setting-hint">Not used for classification; kept for local text tools.</p>
         </div>
         <div class="setting">
           <label for="generalEmbedModel">Embedding model<span class="lock-badge" hidden>.env</span></label>
@@ -323,7 +320,7 @@
         </div>
       </section>
       <section class="settings-pane" data-pane="categories" hidden>
-        <div class="pane-head"><h3>Categories</h3><p>Every document is filed into exactly one of these. One category per line; both the fast classifier and the LLM choose from this list.</p></div>
+        <div class="pane-head"><h3>Categories</h3><p>Every document is filed into exactly one of these. One category per line; Claude chooses from the category list in config/tags.json; the built-in fast classifier only fills in when Claude is unavailable.</p></div>
         <div class="settings-card fill">
           <div class="label-row"><label for="categoriesInput">Document categories</label><span class="setting-hint" id="categoryCount"></span></div>
           <textarea id="categoriesInput" class="mono" placeholder="invoice&#10;banking&#10;tax-office&#10;insurance&#10;contract&#10;personal&#10;misc"></textarea>

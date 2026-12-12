@@ -10,8 +10,8 @@ It has no cloud account, no database server, and no mandatory AI dependency.
 - Reads embedded PDF metadata (title, author, subject, keywords, creator, producer, and dates) and extracts text from PDFs, DOCX, XLSX, PPTX, ODT, ODS, ODP, CSV, TSV, TXT, Markdown, HTML, XML, JSON, YAML, RTF, EPUB, and similar text-based files.
 - Uses Tesseract OCR for scanned PDFs with little embedded text and for scanned images (PNG, JPEG, TIFF, BMP, WebP, GIF).
 - Assigns a main category with a fast built-in classifier (German keyword seeds plus Naive Bayes that learns from your manual category choices); no LLM needed.
-- Optionally asks a local Ollama model for date, classification, main category, filename slug, and summary — for every new document, or only on request via **Re-extract**.
-- Falls back to deterministic rules when Ollama is unavailable.
+- Classifies every document with Claude (Haiku, through the Claude CLI) for date, category, tags, filename slug, and summary; see "Claude classification, night window and budget". No local LLM is involved.
+- Falls back to deterministic rules for the file name when Claude fails or has not run yet.
 - Stores documents under `archive/YYYY/YYYY-MM-DD_slug.<original-extension>` and detects duplicates by SHA-256.
 - Keeps searchable metadata in `data/index.csv`.
 - Provides search, PDF preview, live Ollama/OCR status, and an expandable processing pipeline.
@@ -20,7 +20,7 @@ It has no cloud account, no database server, and no mandatory AI dependency.
 - Lets you edit document title, filename, archive year, summary, OCR text, and custom tags.
 - Navigates the document list with the up and down arrow keys outside form fields.
 - Groups duplicate copies under one list item and provides a preview grid for reviewing or removing copies.
-- Reprocesses all indexed documents with first-page OCR and local LLM classification through **Re-Scan all**.
+- Reprocesses all indexed documents with first-page OCR and heuristics through **Re-Scan all** (Claude runs through **Neu klassifizieren**).
 - Provides screenshot data at `/?demo=true` without writing to the archive or CSV index.
 
 ## Quick start
@@ -140,10 +140,12 @@ Restart DOGGS after changing `.env`. Relative local paths are resolved from the 
 | `POLL_SECONDS` | Inbox rescan interval | `300` |
 | `RECURSIVE_SCAN` | Scan inbox subfolders (`0` or `1`) | `0` |
 | `OCR_LANG` | Tesseract language code | `eng` |
-| `AI_MODE` | `ollama` or `heuristic` | `ollama` |
-| `AI_MODEL` | Local metadata model | `qwen2.5:1.5b` |
-| `CLASSIFIER` | `fast` (built-in classifier; LLM only on request) or `llm` (LLM for every new document) | `fast` |
-| `LLM_INPUT_CHARS` | Maximum characters of a text document sent to the LLM | `1500` |
+| `AI_MODE` | `ollama` (search embeddings available) or `heuristic`; not used for classification | `ollama` |
+| `OCR_AUTO` | OCR new incoming documents automatically (`1`) or only when you trigger it in the UI (`0`) | `1` |
+| `CLAUDE_MODEL` | Claude model for classification (newest Haiku: `claude-haiku-5-5`) | `claude-haiku-4-5` |
+| `CLAUDE_INPUT_CHARS` | Maximum characters sent to Claude | `6000` |
+| `CLAUDE_NIGHT_START` / `CLAUDE_NIGHT_END` | Window (Europe/Berlin) for automatic Claude calls | `01:00` / `06:00` |
+| `CLAUDE_DAILY_BUDGET_EUR` | Local daily budget estimate for automatic calls | `1.00` |
 | `FAST_MIN_CONFIDENCE` | Minimum confidence before the fast classifier assigns a category | `0.6` |
 | `EMBED_MODEL` | Ollama embedding model for semantic search (empty disables embeddings; keyword search still works; also selectable in Settings → AI & classification when not set in `.env`) | `jina/jina-embeddings-v2-base-de` |
 | `SEARCH_DB_PATH` | Local search index (a rebuildable cache; keep it out of synced folders) | `./cache/search.sqlite` |
@@ -241,7 +243,7 @@ DOGGS archives these formats and keeps the original file in the archive:
 - **Apple iWork**: `.pages`, `.numbers`, `.key`. Text comes from the `.iwa` archives or the embedded QuickLook PDF, and the embedded preview image is used for thumbnails. iWork *package folders* (a `.pages` directory, as copied by some sync tools) are zipped into the equivalent single-file document before import; empty package folders are reported and left alone.
 - **Mail and text**: `.eml`, `.msg` (Outlook), `.rtf`, `.txt`, `.md`, `.csv`, `.json`, `.xml`, `.html`, `.vcf`, `.ics`
 
-For non-PDF documents, DOGGS reads the first 80 non-empty lines (configurable through `LLM_SOURCE_LINES`), where sender, subject, and letterhead usually are, and sends at most `LLM_INPUT_CHARS` of it to the local LLM; it does not run OCR. Images, and iWork files without extractable text, go through OCR. Formats the browser cannot display open as a text preview with a page image (where available) and a download link.
+For non-PDF documents, DOGGS reads the first 80 non-empty lines (configurable through `LLM_SOURCE_LINES`), where sender, subject, and letterhead usually are, and sends the top part to Claude (at most `CLAUDE_INPUT_CHARS`). Images, and iWork files without extractable text, go through OCR. Formats the browser cannot display open as a text preview with a page image (where available) and a download link.
 
 Office documents, including PowerPoint, Word, Excel, and OpenDocument files, can have a visual PDF preview when LibreOffice is available. DOGGS calls [LibreOffice's headless PDF conversion](https://help.libreoffice.org/latest/en-GB/text/shared/guide/start_parameters.html), using a temporary copy and private profile. The original stays unchanged. One conversion runs at a time, with a bounded queue and a 90-second timeout; completed PDFs are cached in `cache/previews/` (override with `PREVIEW_DIR`). Thumbnails use embedded cover images or an already converted PDF, so browsing a folder does not launch conversions for every card. Previews are static; fonts and complex Office layouts may differ from Microsoft Office. Text preview remains available if conversion fails.
 
@@ -249,7 +251,7 @@ Install the optional renderer on Ubuntu/Debian with `sudo apt-get install --no-i
 
 Unsupported file types remain untouched in the incoming folder and are listed in the pipeline panel.
 
-The **Categories** Settings tab manages the allowed high-level categories. In **fast** mode (Settings → AI & classification → New documents) a built-in classifier assigns one of these in milliseconds and the LLM runs only when you click **Re-extract**; in **LLM** mode the model picks the category for every new document. Categories you set by hand are never overwritten by re-scans and train the fast classifier; categories without built-in German keywords are matched by their own name; the default categories include financial documents, invoices, incoming and outgoing documents, banking, tax office, insurance, contracts, personal documents, and miscellaneous.
+The **Categories** Settings tab manages the allowed high-level categories. Claude chooses the category from the list in `config/tags.json`; the built-in fast classifier (keywords plus Naive Bayes trained on your manual choices) only fills in when Claude has not run or failed. Categories you set by hand are never overwritten by re-scans.
 
 When local AI is enabled during installation, `install.sh` installs Ollama automatically when it is missing and pulls the selected model (default: `qwen2.5:1.5b`).
 
@@ -326,7 +328,9 @@ incoming/  archive/  data/  duplicates/  errors/  .env  .venv/
 
 ## Claude classification (optional)
 
-`LLM_BACKEND=claude` classifies with the Claude CLI (Haiku) against the controlled vocabulary in `config/tags.json` (categories, tags, aliases). There is no catch-all category: if the model returns nothing from the list, the document gets the flagged category `unclassified` (shown in the category filter as "unclassified (needs review)") instead of a guess. Place names, addresses and recipient names are never valid tags. Only the top of a document is sent: the upper half of PDF page 1, the top half of the first page of a Word file (header and text up to the first page break), the first slide of a PowerPoint file, and the first two rows plus the header row of a spreadsheet or CSV (`extract_top.py`). Other formats use the extracted text.
+### Claude classification, night window and budget
+
+Every document is classified by Claude (Haiku) through the Claude CLI (`llm_claude.py`) against the controlled vocabulary in `config/tags.json` (categories, tags, aliases). The model is `CLAUDE_MODEL` (default `claude-haiku-4-5`; the newest Haiku, `claude-haiku-5-5`, can be set in `.env`). There is no catch-all category: if the model returns nothing from the list, the document gets the flagged category `unclassified` (shown in the category filter as "unclassified (needs review)") instead of a guess. Place names, addresses and recipient names are never valid tags. Only the top of a document is sent: the upper half of PDF page 1, the top half of the first page of a Word file (header and text up to the first page break), the first slide of a PowerPoint file, and the first two rows plus the header row of a spreadsheet or CSV (`extract_top.py`). Other formats use the extracted text.
 
 ### Re-classify a subset ("Neu klassifizieren")
 
@@ -339,3 +343,13 @@ Separate from the HTTP MCP endpoint above (which needs the service and `EXTERNAL
 ```bash
 claude mcp add doggs-index -- /mnt/data/projects/doggs/.venv/bin/python /mnt/data/projects/doggs/mcp_index.py
 ```
+
+### OCR, caching and when Claude runs
+
+- OCR results are always stored in the index (`ocr_text`). Pages of a cached OCR text are separated by a form feed.
+- `OCR_AUTO=1` (default): OCR runs automatically for new incoming scans. `OCR_AUTO=0` (also a Settings toggle): OCR runs only when you start it (**Run OCR**, **Re-scan all**, full scan). The search index never starts OCR; it reads the cache.
+- Re-extract and Neu klassifizieren use the cached text and do not start OCR, except when a document has no text at all: then OCR runs once on page 1, the result is saved, and the response says so.
+- Claude input is the top half of page 1 from the text layer, otherwise the cached OCR text (`extract_top.py` for Office and table formats).
+- **Automatic** calls only run between `CLAUDE_NIGHT_START` and `CLAUDE_NIGHT_END` (Europe/Berlin, default 01:00 to 06:00) and only while the local daily budget `CLAUDE_DAILY_BUDGET_EUR` (default 1.00) is not used up. Documents arriving at other times are archived with heuristic names and marked `pending_llm`; the next window classifies them from the cached text. Other `llm_status` values: `no_text` (no text; run OCR, after which it becomes `pending_llm`) and `llm_failed` (Claude failed; not retried automatically).
+- **Manual** actions (Re-extract, Neu klassifizieren) run at any time after a confirmation that shows the remaining budget; they are not blocked by the window or the budget, but they are counted in it.
+- The budget is a **local estimate**: the Claude CLI does not expose the remaining quota or the real cost. DOGGS sums token counts (from the CLI report, otherwise the text length) times `CLAUDE_PRICE_IN_PER_MTOK` / `CLAUDE_PRICE_OUT_PER_MTOK` and `CLAUDE_USD_TO_EUR` in `cache/claude_budget.json` (date, call count, estimated cost). It limits what DOGGS starts; it does not read or protect your actual account.
