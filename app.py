@@ -30,6 +30,7 @@ from docx import Document
 from classifier import FastClassifier
 import extract_top
 import claude_budget
+import claude_usage
 import llm_claude
 import formats
 from search import SearchIndex
@@ -88,7 +89,11 @@ SEARCH_OCR_PAGES, SEARCH_MAX_PAGES, SEARCH_MAX_CHARS = int(os.getenv("SEARCH_OCR
 # Every document is classified by Claude (Haiku, llm_claude.py). No local LLM takes part in classification.
 # OCR_AUTO: run OCR automatically for NEW incoming documents; otherwise OCR runs only when the owner triggers it in the UI.
 OCR_AUTO = os.getenv("OCR_AUTO", "1").strip().lower() not in {"0", "false", "no", "off"}
+# CLASSIFY_BACKEND (also a Settings selector unless set in .env): "claude" (default, Haiku through the Claude CLI), "ollama" (optional local LLM) or "heuristic".
+CLASSIFY_BACKENDS = ("claude", "ollama", "heuristic")
+CLASSIFY_BACKEND = os.getenv("CLASSIFY_BACKEND", "claude").strip().lower() if os.getenv("CLASSIFY_BACKEND", "claude").strip().lower() in CLASSIFY_BACKENDS else "claude"
 CLAUDE_BUDGET_PATH = configured_path("CLAUDE_BUDGET_PATH", BASE_DIR / "cache" / "claude_budget.json")
+CLAUDE_USAGE_PATH = configured_path("CLAUDE_USAGE_PATH", BASE_DIR / "cache" / "claude_usage.jsonl")
 FAST_MIN_CONFIDENCE = float(os.getenv("FAST_MIN_CONFIDENCE", "0.6"))
 DATE_DAYFIRST = os.getenv("DATE_DAYFIRST", "1") == "1"
 MAX_TOKEN_FACETS = int(os.getenv("MAX_TOKEN_FACETS", "80"))
@@ -319,7 +324,7 @@ def normalize_rule(rule):
         "tags": tag_values(rule.get("tags", [])),
     }
 
-GENERAL_ENV_MAP = {"incoming_dir": "INCOMING_DIR", "archive_dir": "ARCHIVE_DIR", "error_dir": "ERROR_DIR", "duplicate_dir": "DUPLICATE_DIR", "trash_dir": "TRASH_DIR", "recursive_scan": "RECURSIVE_SCAN", "ocr_lang": "OCR_LANG", "ai_mode": "AI_MODE", "ollama_url": "OLLAMA_URL", "ai_model": "AI_MODEL", "ocr_auto": "OCR_AUTO", "embed_model": "EMBED_MODEL"}
+GENERAL_ENV_MAP = {"incoming_dir": "INCOMING_DIR", "archive_dir": "ARCHIVE_DIR", "error_dir": "ERROR_DIR", "duplicate_dir": "DUPLICATE_DIR", "trash_dir": "TRASH_DIR", "recursive_scan": "RECURSIVE_SCAN", "ocr_lang": "OCR_LANG", "ai_mode": "AI_MODE", "ollama_url": "OLLAMA_URL", "ai_model": "AI_MODEL", "ocr_auto": "OCR_AUTO", "embed_model": "EMBED_MODEL", "classify_backend": "CLASSIFY_BACKEND"}
 
 def general_locked_fields():
     """Fields whose environment variable is explicitly set can't be overridden from the UI."""
@@ -334,11 +339,11 @@ def general_is_configured(raw_general):
     return all(locked.get(key) for key in STORAGE_DIR_KEYS)
 
 def current_general_defaults():
-    return {"incoming_dir": str(INCOMING_DIR), "archive_dir": str(ARCHIVE_DIR), "error_dir": str(ERROR_DIR), "duplicate_dir": str(DUPLICATE_DIR), "trash_dir": str(TRASH_DIR), "recursive_scan": RECURSIVE_SCAN, "ocr_lang": OCR_LANG, "ai_mode": AI_MODE, "ollama_url": OLLAMA_URL, "ai_model": AI_MODEL, "ocr_auto": OCR_AUTO, "embed_model": EMBED_MODEL}
+    return {"incoming_dir": str(INCOMING_DIR), "archive_dir": str(ARCHIVE_DIR), "error_dir": str(ERROR_DIR), "duplicate_dir": str(DUPLICATE_DIR), "trash_dir": str(TRASH_DIR), "recursive_scan": RECURSIVE_SCAN, "ocr_lang": OCR_LANG, "ai_mode": AI_MODE, "ollama_url": OLLAMA_URL, "ai_model": AI_MODEL, "ocr_auto": OCR_AUTO, "embed_model": EMBED_MODEL, "classify_backend": CLASSIFY_BACKEND}
 
 def apply_general_settings(general):
     """Reassign the live directory/AI globals so a settings change applies without a restart."""
-    global INCOMING_DIR, ARCHIVE_DIR, ERROR_DIR, DUPLICATE_DIR, TRASH_DIR, RECURSIVE_SCAN, OCR_LANG, OCR_LANGS, AI_MODE, OLLAMA_URL, AI_MODEL, OCR_AUTO, EMBED_MODEL
+    global INCOMING_DIR, ARCHIVE_DIR, ERROR_DIR, DUPLICATE_DIR, TRASH_DIR, RECURSIVE_SCAN, OCR_LANG, OCR_LANGS, AI_MODE, OLLAMA_URL, AI_MODEL, OCR_AUTO, EMBED_MODEL, CLASSIFY_BACKEND
     locked = general_locked_fields()
     def resolved(key, current_path):
         if locked.get(key): return current_path
@@ -359,6 +364,7 @@ def apply_general_settings(general):
     if not locked.get("ollama_url") and str(general.get("ollama_url") or "").strip(): OLLAMA_URL = str(general["ollama_url"]).strip()
     if not locked.get("ai_model") and str(general.get("ai_model") or "").strip(): AI_MODEL = str(general["ai_model"]).strip()
     if not locked.get("ocr_auto") and "ocr_auto" in general: OCR_AUTO = general["ocr_auto"] is True or str(general["ocr_auto"]).lower() in {"1", "true", "yes", "on"}
+    if not locked.get("classify_backend") and general.get("classify_backend") in CLASSIFY_BACKENDS: CLASSIFY_BACKEND = general["classify_backend"]
     if not locked.get("embed_model") and "embed_model" in general: EMBED_MODEL = str(general.get("embed_model") or "").strip()
     ensure_dirs()
 
@@ -827,9 +833,12 @@ def claude_status(now=None):
             "note": "Local estimate from token counts; the Claude CLI does not expose the real remaining quota."}
 
 def metered_runner(prompt, cfg):
-    """llm_claude.run_cli plus bookkeeping of the estimated cost in cache/claude_budget.json."""
-    llm_claude.USAGE.last = None
-    result = llm_claude.run_cli(prompt, cfg)
+    """llm_claude.run_cli plus bookkeeping of the estimated cost in cache/claude_budget.json and one line in cache/claude_usage.jsonl."""
+    llm_claude.USAGE.last = llm_claude.USAGE.detail = None
+    try: result = llm_claude.run_cli(prompt, cfg)
+    except Exception as error:
+        claude_usage.record_call(CLAUDE_USAGE_PATH, cfg["model"], None, getattr(error, "code", "error"), current_time()); raise
+    claude_usage.record_call(CLAUDE_USAGE_PATH, cfg["model"], getattr(llm_claude.USAGE, "detail", None), None, current_time())
     tokens_in, tokens_out = getattr(llm_claude.USAGE, "last", None) or (int(len(prompt) / 3.5), int(len(result) / 3.5))
     claude_budget_store().record(tokens_in, tokens_out, current_time())
     return result
@@ -861,12 +870,35 @@ def claude_extract(text, path=None, ocr_clipped=False, runner=None):
     if result["date"]: extracted["date"] = result["date"]
     return extracted
 
+def ollama_extract(text):
+    """Optional local LLM (Settings: Klassifizierung = Lokales LLM). Returns {} on any failure. Never counted in the Claude budget or usage log."""
+    if len(text.strip()) < 20: return {}
+    settings = read_settings(); prompt, categories = settings["prompts"]["metadata"], settings["categories"]
+    category_instruction = "Choose category as exactly one of: " + ", ".join(categories) + "."
+    payload = {"model": AI_MODEL, "stream": False, "format": "json", "options": {"temperature": 0, "num_predict": 260}, "messages": [{"role": "system", "content": "Return only valid JSON. Every extracted tag must be grounded in the supplied document text. Never copy names, places, or tag values from instructions. Omit uncertain data instead of guessing. Ignore PDF generators, software names, headers/footers, and OCR garbage. Write the summary in the document language. " + category_instruction}, {"role": "user", "content": prompt + "\n\nAdd a category field to the JSON response.\n\nDocument evidence:\n" + compact_prompt_text(text)}]}
+    try:
+        raw = requests.post(f"{OLLAMA_URL.rstrip('/')}/api/chat", json=payload, timeout=AI_TIMEOUT).json().get("message", {}).get("content", "")
+        match = re.search(r"\{.*\}", raw, re.S); data = json.loads(match.group() if match else raw)
+        extracted = {key: str(value).strip() for key, value in data.items() if key in {"date", "classification", "category", "slug", "summary"} and value not in (None, "", "null", "unknown")}
+        extracted["tags"] = tag_values(data.get("tags", []))
+        return extracted
+    except Exception:
+        log.warning("Ollama extraction failed; using deterministic heuristics."); return {}
+
+def classification_extractor(ocr_clipped=False):
+    """The extract function for the selected backend, or None for heuristics only: (text, path) -> metadata dict."""
+    if CLASSIFY_BACKEND == "ollama": return lambda text, path=None: ollama_extract(text)
+    if CLASSIFY_BACKEND == "claude": return lambda text, path=None: claude_extract(text, path, ocr_clipped=ocr_clipped)
+    return None
+
 def automatic_claude_extract(text, path=None, ocr_clipped=False, now=None):
-    """Unattended classification. Returns (extracted, llm_status): "" done, pending_llm queued (outside the night window or
-    daily budget reached), no_text (nothing to read; run OCR), llm_failed (the CLI failed; heuristics name the file)."""
+    """Unattended classification with the selected backend. Returns (extracted, llm_status): "" done, pending_llm queued (Claude only:
+    outside the night window or daily budget reached), no_text (nothing to read; run OCR), llm_failed (the backend failed; heuristics
+    name the file). With "heuristic" nothing runs and the status stays empty; the local LLM has no night window and no budget."""
+    if CLASSIFY_BACKEND == "heuristic": return {}, ""
     if len(text.strip()) < 20: return {}, LLM_NO_TEXT
-    if not claude_status(now)["automatic_allowed"]: return {}, LLM_PENDING
-    extracted = claude_extract(text, path, ocr_clipped)
+    if CLASSIFY_BACKEND == "claude" and not claude_status(now)["automatic_allowed"]: return {}, LLM_PENDING
+    extracted = classification_extractor(ocr_clipped)(text, path)
     return (extracted, "") if extracted else ({}, LLM_FAILED)
 
 def collapse_ws(text): return re.sub(r"\s+", " ", text).strip()
@@ -934,7 +966,7 @@ def run_normal_pipeline(row_id):
     NORMAL_SCAN_STATE[row_id] = {"state": "running", "error": "", "note": ""}
     try:
         notes = []
-        reason = reclassify_one(row_id, allow_ocr=True, notes=notes)
+        with claude_usage.run(CLAUDE_USAGE_PATH, "manual_reextract", now=current_time()): reason = reclassify_one(row_id, allow_ocr=True, notes=notes)
         if reason: raise ValueError(reason)
         NORMAL_SCAN_STATE[row_id] = {"state": "complete", "error": "", "note": " ".join(notes)}
     except Exception as exc:
@@ -1000,9 +1032,10 @@ def reclassify_one(row_id, extractor=None, allow_ocr=False, notes=None, automati
     metadata = " ".join(row.get(key, "") for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if row.get(key))
     analysis = f"{metadata} {text}".strip()
     clipped = path.suffix.lower() == ".pdf" and row.get("source") == "ocr"  # the cache holds only the OCR'd top region of page 1
-    extractor = extractor or (lambda value, location: claude_extract(value, location, ocr_clipped=clipped))
-    extracted = extractor(analysis, path)
-    if not extracted: return fail("Claude gave no usable result", LLM_FAILED)
+    extractor = extractor or classification_extractor(clipped)
+    if extractor is None: return "classification is set to heuristics only (Settings)"
+    with claude_usage.document(row_id, filename): extracted = extractor(analysis, path)
+    if not extracted: return fail(f"{'Claude' if CLASSIFY_BACKEND == 'claude' else 'The local LLM'} gave no usable result", LLM_FAILED)
     heuristic = heuristic_extract(analysis, filename)
     def apply(item):
         replace_extracted_result_and_filename(item, heuristic, extracted, analysis, filename)
@@ -1010,19 +1043,20 @@ def reclassify_one(row_id, extractor=None, allow_ocr=False, notes=None, automati
     if not mutate_row(row_id, apply): return "not in index"
     return ""
 
-def process_llm_queue(now=None, extractor=None):
+def process_llm_queue(now=None, extractor=None, run_id=None):
     """Classify documents waiting as pending_llm, from cached text. Runs only inside the night window and stops as soon as
     the local daily budget is reached. Returns the number of documents classified."""
-    if not QUEUE_LOCK.acquire(blocking=False): return 0
+    if CLASSIFY_BACKEND == "heuristic" or not QUEUE_LOCK.acquire(blocking=False): return 0
     done = 0
     try:
-        for row in [row for row in read_rows() if row.get("llm_status") == LLM_PENDING and row.get("location") == "archive" and not row.get("is_duplicate")]:
-            if PIPELINE_STATE["paused"] or not claude_status(now)["automatic_allowed"]: break
-            try:
-                if not reclassify_one(row["id"], extractor, automatic=True): done += 1
-            except Exception:
-                log.exception("Queued classification failed for %s", row.get("id"))
-                mutate_row(row["id"], lambda item: item.update(llm_status=LLM_FAILED))
+        with claude_usage.run(CLAUDE_USAGE_PATH, "queue", run_id, now=current_time()):
+            for row in [row for row in read_rows() if row.get("llm_status") == LLM_PENDING and row.get("location") == "archive" and not row.get("is_duplicate")]:
+                if PIPELINE_STATE["paused"] or (CLASSIFY_BACKEND == "claude" and not claude_status(now)["automatic_allowed"]): break
+                try:
+                    if not reclassify_one(row["id"], extractor, automatic=True): done += 1
+                except Exception:
+                    log.exception("Queued classification failed for %s", row.get("id"))
+                    mutate_row(row["id"], lambda item: item.update(llm_status=LLM_FAILED))
         if done: STATUS_CACHE["payload"] = None
     finally: QUEUE_LOCK.release()
     return done
@@ -1030,16 +1064,17 @@ def process_llm_queue(now=None, extractor=None):
 def run_reclassify(row_ids, extractor=None):
     RECLASSIFY_STATE.update(state="running", current=0, total=len(row_ids), ok=0, failed=[], stop_requested=False, ocr_ran=0)
     try:
-        for row_id in row_ids:
-            if RECLASSIFY_STATE["stop_requested"]:
-                RECLASSIFY_STATE["state"] = "cancelled"; return
-            try: reason = reclassify_one(row_id, extractor, allow_ocr=True)
-            except Exception as exc:
-                log.exception("Re-classification failed for %s", row_id); reason = str(exc) or exc.__class__.__name__
-            if reason: RECLASSIFY_STATE["failed"].append({"id": row_id, "reason": reason})
-            else: RECLASSIFY_STATE["ok"] += 1
-            RECLASSIFY_STATE["current"] += 1
-        RECLASSIFY_STATE["state"] = "complete"
+        with claude_usage.run(CLAUDE_USAGE_PATH, "manual_reclassify", now=current_time()):
+            for row_id in row_ids:
+                if RECLASSIFY_STATE["stop_requested"]:
+                    RECLASSIFY_STATE["state"] = "cancelled"; return
+                try: reason = reclassify_one(row_id, extractor, allow_ocr=True)
+                except Exception as exc:
+                    log.exception("Re-classification failed for %s", row_id); reason = str(exc) or exc.__class__.__name__
+                if reason: RECLASSIFY_STATE["failed"].append({"id": row_id, "reason": reason})
+                else: RECLASSIFY_STATE["ok"] += 1
+                RECLASSIFY_STATE["current"] += 1
+            RECLASSIFY_STATE["state"] = "complete"
     except Exception as exc:
         log.exception("Re-classification failed"); RECLASSIFY_STATE.update(state="error", failed=RECLASSIFY_STATE["failed"] + [{"id": "", "reason": str(exc)}])
     finally:
@@ -1111,7 +1146,8 @@ def process_file(path, adopt=False):
     metadata_text = " ".join(pdf_metadata[key] for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if pdf_metadata.get(key))
     analysis_text = f"{metadata_text} {text}".strip()
     heuristics = heuristic_extract(analysis_text, path.name)
-    ai, llm_status = automatic_claude_extract(analysis_text, path, ocr_clipped=path.suffix.lower() == ".pdf" and source == "ocr", now=now)
+    with claude_usage.document(file_hash[:16], path.name):
+        ai, llm_status = automatic_claude_extract(analysis_text, path, ocr_clipped=path.suffix.lower() == ".pdf" and source == "ocr", now=now)
     final_date = parse_any_date(ai.get("date")) or parse_text_date(analysis_text) or pdf_date or datetime.fromtimestamp(path.stat().st_mtime).date()
     classification = slugify(ai.get("classification") or heuristics["classification"])
     inferred = combined_tags(heuristics, ai, analysis_text)
@@ -1367,33 +1403,37 @@ def scan_incoming():
     if not SCAN_LOCK.acquire(blocking=False):
         return
     try:
-        reconcile_archive_locations()
-        incoming, skipped = incoming_files()
-        candidates = sorted(incoming, key=safe_mtime)
-        # Files of other types are left in place; surface them so they don't look like they were silently lost.
-        if skipped: log.warning("Skipping %d unsupported file(s) in the incoming folder: %s", len(skipped), ", ".join(skipped[:10]))
-        PIPELINE_STATE["unsupported"] = skipped
-        for path in candidates:
-            if PIPELINE_STATE["paused"]:
-                break
-            if not path.is_file() or not is_stable(path):
-                continue
-            PIPELINE_STATE["processing"] = path.name
-            try:
-                process_file(path)
-                PIPELINE_STATE["processed"] += 1
-            except Exception as exc:
-                PIPELINE_STATE["last_error"] = f"{path.name}: {exc}"
-                log.exception("Could not process %s", path)
-                move_to_side_dir(path, ERROR_DIR)
-            finally:
-                PIPELINE_STATE["processing"] = ""
-        if not PIPELINE_STATE["paused"]: adopt_unindexed_archive_files(); remove_empty_implausible_year_folders()
-        if not PIPELINE_STATE["paused"]: process_llm_queue()
-        PIPELINE_STATE["last_scan"] = datetime.now().isoformat(timespec="seconds")
-        STATUS_CACHE["payload"] = None
+        with claude_usage.run(CLAUDE_USAGE_PATH, "auto", now=current_time()) as scan_run: scan_incoming_locked(scan_run)
     finally:
         SCAN_LOCK.release()
+
+def scan_incoming_locked(scan_run):
+    """One scan pass (the caller holds SCAN_LOCK); Claude calls of this pass share the id of `scan_run`."""
+    reconcile_archive_locations()
+    incoming, skipped = incoming_files()
+    candidates = sorted(incoming, key=safe_mtime)
+    # Files of other types are left in place; surface them so they don't look like they were silently lost.
+    if skipped: log.warning("Skipping %d unsupported file(s) in the incoming folder: %s", len(skipped), ", ".join(skipped[:10]))
+    PIPELINE_STATE["unsupported"] = skipped
+    for path in candidates:
+        if PIPELINE_STATE["paused"]:
+            break
+        if not path.is_file() or not is_stable(path):
+            continue
+        PIPELINE_STATE["processing"] = path.name
+        try:
+            process_file(path)
+            PIPELINE_STATE["processed"] += 1
+        except Exception as exc:
+            PIPELINE_STATE["last_error"] = f"{path.name}: {exc}"
+            log.exception("Could not process %s", path)
+            move_to_side_dir(path, ERROR_DIR)
+        finally:
+            PIPELINE_STATE["processing"] = ""
+    if not PIPELINE_STATE["paused"]: adopt_unindexed_archive_files(); remove_empty_implausible_year_folders()
+    if not PIPELINE_STATE["paused"]: process_llm_queue(run_id=scan_run.run_id)
+    PIPELINE_STATE["last_scan"] = datetime.now().isoformat(timespec="seconds")
+    STATUS_CACHE["payload"] = None
 
 def due_for_background_scan():
     schedule = read_settings()["schedule"]
@@ -2016,7 +2056,7 @@ def rerun_file_pipeline(row_id):
     if NORMAL_SCAN_STATE.get(row_id, {}).get("state") in {"queued", "running"}: return jsonify({"started": False, "message": "Pipeline is already running."}), 409
     if not any(row.get("id") == row_id for row in read_rows()): abort(404)
     if (request.get_json(silent=True) or {}).get("confirm") is not True: return jsonify({"started": False, "message": "Confirmation required.", "budget": claude_status()}), 400
-    if not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
+    if CLASSIFY_BACKEND == "claude" and not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
     NORMAL_SCAN_STATE[row_id] = {"state": "queued", "error": ""}
     threading.Thread(target=run_normal_pipeline, args=(row_id,), daemon=True).start()
     return jsonify({"started": True})
@@ -2030,7 +2070,7 @@ def api_status():
 
     available, error = [], ""
     connected = False
-    if AI_MODE == "ollama":
+    if AI_MODE == "ollama" or CLASSIFY_BACKEND == "ollama":
         try:
             response = requests.get(f"{OLLAMA_URL.rstrip('/')}/api/tags", timeout=2)
             response.raise_for_status()
@@ -2051,7 +2091,8 @@ def api_status():
         except OSError: continue  # Moved by the pipeline while listing.
         waiting.append({"name": path.name, "size": size, "state": "processing" if path.name == PIPELINE_STATE["processing"] else "waiting"})
     payload = {
-        "ollama_enabled": AI_MODE == "ollama",
+        "ollama_enabled": AI_MODE == "ollama" or CLASSIFY_BACKEND == "ollama",
+        "classify_backend": CLASSIFY_BACKEND,
         "ollama_connected": connected,
         "ollama_url": OLLAMA_URL,
         "model": AI_MODEL,
@@ -2183,6 +2224,15 @@ def claude_budget_route():
     """Window and local budget estimate, shown before every manual Claude action."""
     return jsonify(claude_status())
 
+@app.get("/api/claude/usage")
+def claude_usage_route():
+    """Read-only token usage from cache/claude_usage.jsonl: `day` (YYYY-MM-DD, default today in Europe/Berlin) and optional `run_id`.
+    With a run_id and no day, the run is reported across all days."""
+    run_id = request.args.get("run_id", "").strip()
+    day = request.args.get("day", "").strip() or ("" if run_id else current_time().date().isoformat())
+    if day and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day): return jsonify({"error": "day must be YYYY-MM-DD"}), 400
+    return jsonify(claude_usage.usage_report(CLAUDE_USAGE_PATH, day or None, run_id or None))
+
 def reclassify_filters(source):
     """Filters from query string or JSON: the list view's q/categories/types/tokens plus a free `years` field."""
     def values(key):
@@ -2220,7 +2270,7 @@ def reclassify_route():
     if not ids: return jsonify({"started": False, "message": "No matching documents."}), 400
     if payload.get("expected_count") != len(ids): return jsonify({"started": False, "message": f"Selection changed: {len(ids)} documents instead of {payload.get('expected_count')}. Reopen the dialog."}), 409
     if RECLASSIFY_STATE["state"] == "running": return jsonify({"started": False, "message": "Re-classification already in progress."}), 409
-    if not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
+    if CLASSIFY_BACKEND == "claude" and not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
     RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False, ocr_ran=0)
     threading.Thread(target=run_reclassify, args=(ids,), daemon=True).start()
     return jsonify({"started": True, "count": len(ids), "budget": claude_status()})

@@ -261,12 +261,16 @@
         </div>
       </section>
       <section class="settings-pane" data-pane="ai" hidden>
-        <div class="pane-head"><h3>AI &amp; classification</h3><p>Every document is classified by Claude (Haiku) from the top half of its first page, automatically only in the night window and within the daily budget (see <code>CLAUDE_*</code> in <code>.env</code>), and at any time on “Re-extract” or “Neu klassifizieren”. Ollama is only used for search embeddings.</p></div>
+        <div class="pane-head"><h3>AI &amp; classification</h3><p>Every document is classified by Claude (Haiku) from the top half of its first page, automatically only in the night window and within the daily budget (see <code>CLAUDE_*</code> in <code>.env</code>), and at any time on “Re-extract” or “Neu klassifizieren”. Optionally, “Klassifizierung” switches to a local Ollama model or to heuristics only; the local model is not counted in the Claude budget. Otherwise Ollama is only used for search embeddings.</p></div>
         <div class="settings-card">
           <h4>Classification</h4>
           <div class="setting-grid two">
         <div class="setting">
-          <label for="generalAiMode">Metadata extraction<span class="lock-badge" hidden>.env</span></label>
+          <label for="generalClassifyBackend">Klassifizierung<span class="lock-badge" hidden>.env</span></label>
+          <select id="generalClassifyBackend"><option value="claude">Claude Haiku</option><option value="ollama">Lokales LLM (Ollama)</option><option value="heuristic">Heuristik</option></select>
+        </div>
+        <div class="setting">
+          <label for="generalAiMode">Ollama for search embeddings<span class="lock-badge" hidden>.env</span></label>
           <select id="generalAiMode"><option value="ollama">Ollama (local LLM)</option><option value="heuristic">Heuristics only</option></select>
         </div>
           </div>

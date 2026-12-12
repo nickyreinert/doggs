@@ -1031,8 +1031,9 @@ async function refreshStatus() {
     $('ollamaStatus').textContent = s.ollama_connected ? 'Ollama connected' : s.error || 'Ollama unavailable';
     $('ollamaDot').title = $('ollamaStatus').textContent;
     const c = s.claude || {};
+    if (s.classify_backend && s.classify_backend !== 'claude') { $('modelStatus').textContent = s.classify_backend === 'ollama' ? 'Local LLM ' + (s.model || '') + ' (not counted in the Claude budget)' : 'Heuristics only'; $('modelStatus').title = ''; } else {
     $('modelStatus').textContent = c.model ? 'Claude ' + c.model + ' · ' + (c.automatic_allowed ? 'auto on' : c.budget_exhausted ? 'budget used up today' : 'auto from ' + c.night_start) + ' · ' + Number(c.spent_eur).toFixed(2) + '/' + Number(c.daily_budget_eur).toFixed(2) + ' EUR (est.)' : '';
-    $('modelStatus').title = c.model ? 'Local estimate from token counts and the configured prices. The Claude CLI does not expose your real remaining quota. Automatic calls run ' + c.night_start + '-' + c.night_end + ' (Europe/Berlin); manual actions run any time.' : '';
+    $('modelStatus').title = c.model ? 'Local estimate from token counts and the configured prices. The Claude CLI does not expose your real remaining quota. Automatic calls run ' + c.night_start + '-' + c.night_end + ' (Europe/Berlin); manual actions run any time.' : ''; }
     const rescan = s.rescan || {};
     const rescanActive = ['queued', 'running'].includes(rescan.state);
     const rescanProgress = rescanActive ? ' · re-scanning ' + rescan.current + '/' + rescan.total : '';
@@ -1160,7 +1161,7 @@ function updateScheduleFields() {
   $('dailySchedule').hidden = !daily;
 }
 
-const GENERAL_FIELDS = { generalIncoming: 'incoming_dir', generalArchive: 'archive_dir', generalError: 'error_dir', generalDuplicate: 'duplicate_dir', generalTrash: 'trash_dir', generalOcrLang: 'ocr_lang', generalAiMode: 'ai_mode', generalOllamaUrl: 'ollama_url', generalAiModel: 'ai_model', generalEmbedModel: 'embed_model' };
+const GENERAL_FIELDS = { generalIncoming: 'incoming_dir', generalArchive: 'archive_dir', generalError: 'error_dir', generalDuplicate: 'duplicate_dir', generalTrash: 'trash_dir', generalOcrLang: 'ocr_lang', generalAiMode: 'ai_mode', generalClassifyBackend: 'classify_backend', generalOllamaUrl: 'ollama_url', generalAiModel: 'ai_model', generalEmbedModel: 'embed_model' };
 
 let ruleCategories = [];
 
@@ -1315,7 +1316,7 @@ async function testRule(row) {
 function populateGeneralSettings(general, locked) {
   Object.entries(GENERAL_FIELDS).forEach(([id, key]) => {
     const field = $(id);
-    if (field.tagName === 'SELECT' && id !== 'generalAiMode') fillModelSelect(field, general[key] ?? '', [], id === 'generalEmbedModel' ? 'embed' : 'llm');
+    if (field.tagName === 'SELECT' && id !== 'generalAiMode' && id !== 'generalClassifyBackend') fillModelSelect(field, general[key] ?? '', [], id === 'generalEmbedModel' ? 'embed' : 'llm');
     field.value = general[key] ?? '';
     field.disabled = !!locked[key];
     field.title = locked[key] ? 'Set by ' + key.toUpperCase() + ' in the server .env' : '';

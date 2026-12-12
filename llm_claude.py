@@ -25,11 +25,14 @@ SLUG_MAX = 60
 PROPOSAL_LIMIT = 200  # distinct rejected tags kept for owner review; the file never grows beyond this
 
 
-USAGE = threading.local()  # (input_tokens, output_tokens) of the last run_cli call in this thread, from the CLI report
+USAGE = threading.local()  # last: (input incl. cache, output); detail: {"input_tokens","output_tokens","cache_tokens"} or None; both from the CLI report
 
 
 class ClaudeError(Exception):
-    """The CLI failed or returned something that is not the expected JSON."""
+    """The CLI failed or returned something that is not the expected JSON. `code` is a short, content-free error code."""
+
+    def __init__(self, message="", code="error"):
+        super().__init__(message); self.code = code
 
 
 def settings_from_env(env=None):
@@ -249,24 +252,28 @@ def estimate_cost(count, cfg=None, vocab=None, usd_per_mtok_in=None, usd_per_mto
 
 def run_cli(prompt, cfg):
     """Run `claude -p` with the prompt on stdin and return the model's text. Raises ClaudeError."""
-    USAGE.last = None
+    USAGE.last = USAGE.detail = None
     cmd = [cfg["bin"], "-p", "--model", cfg["model"], "--output-format", "json", "--tools", "",
            "--no-session-persistence", "--disable-slash-commands"]
     try:
         with tempfile.TemporaryDirectory(prefix="doggs-claude-") as cwd:  # keep project CLAUDE.md files out of the context
             proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=cfg["timeout"], cwd=cwd)
-    except subprocess.TimeoutExpired as error: raise ClaudeError(f"claude CLI timed out after {cfg['timeout']}s") from error
-    except OSError as error: raise ClaudeError(f"claude CLI could not be started: {error}") from error
-    if proc.returncode != 0: raise ClaudeError(f"claude CLI exited with {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:300]}")
+    except subprocess.TimeoutExpired as error: raise ClaudeError(f"claude CLI timed out after {cfg['timeout']}s", "timeout") from error
+    except OSError as error: raise ClaudeError(f"claude CLI could not be started: {error}", "cli_start") from error
+    if proc.returncode != 0: raise ClaudeError(f"claude CLI exited with {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:300]}", "cli_exit")
     try: envelope = json.loads(proc.stdout)
-    except ValueError as error: raise ClaudeError("claude CLI output is not JSON") from error
+    except ValueError as error: raise ClaudeError("claude CLI output is not JSON", "not_json") from error
     if not isinstance(envelope, dict) or envelope.get("is_error") or not isinstance(envelope.get("result"), str):
-        raise ClaudeError("claude CLI reported an error or no result")
+        raise ClaudeError("claude CLI reported an error or no result", "cli_error")
     usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else {}
     try:
         tokens_in = sum(int(usage.get(key) or 0) for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
         USAGE.last = (tokens_in, int(usage.get("output_tokens") or 0)) if tokens_in or usage.get("output_tokens") else None
-    except (TypeError, ValueError): USAGE.last = None
+        if USAGE.last:
+            cache_keys = ("cache_creation_input_tokens", "cache_read_input_tokens")
+            USAGE.detail = {"input_tokens": int(usage.get("input_tokens") or 0), "output_tokens": USAGE.last[1],
+                            "cache_tokens": sum(int(usage.get(key) or 0) for key in cache_keys) if any(key in usage for key in cache_keys) else None}
+    except (TypeError, ValueError): USAGE.last = USAGE.detail = None
     return envelope["result"]
 
 

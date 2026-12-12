@@ -55,14 +55,21 @@ def budget_from_env(env=None):
     except ValueError: return DEFAULT_BUDGET_EUR
 
 
+def call_cost_usd(tokens_in, tokens_out, env=None):
+    """Estimated cost of one call in USD from the price variables (USD per million tokens)."""
+    env = os.environ if env is None else env
+    return (tokens_in * _number(env, "CLAUDE_PRICE_IN_PER_MTOK", 1.0) + tokens_out * _number(env, "CLAUDE_PRICE_OUT_PER_MTOK", 5.0)) / 1_000_000
+
+
+def _number(env, name, default):
+    try: return float(env.get(name, default))
+    except ValueError: return default
+
+
 def call_cost_eur(tokens_in, tokens_out, env=None):
     """Estimated cost of one call in EUR from the price variables (USD per million tokens)."""
     env = os.environ if env is None else env
-    def number(name, default):
-        try: return float(env.get(name, default))
-        except ValueError: return default
-    usd = (tokens_in * number("CLAUDE_PRICE_IN_PER_MTOK", 1.0) + tokens_out * number("CLAUDE_PRICE_OUT_PER_MTOK", 5.0)) / 1_000_000
-    return usd * number("CLAUDE_USD_TO_EUR", DEFAULT_USD_PER_EUR)
+    return call_cost_usd(tokens_in, tokens_out, env) * _number(env, "CLAUDE_USD_TO_EUR", DEFAULT_USD_PER_EUR)
 
 
 class DailyBudget:

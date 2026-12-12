@@ -10,7 +10,7 @@ It has no cloud account, no database server, and no mandatory AI dependency.
 - Reads embedded PDF metadata (title, author, subject, keywords, creator, producer, and dates) and extracts text from PDFs, DOCX, XLSX, PPTX, ODT, ODS, ODP, CSV, TSV, TXT, Markdown, HTML, XML, JSON, YAML, RTF, EPUB, and similar text-based files.
 - Uses Tesseract OCR for scanned PDFs with little embedded text and for scanned images (PNG, JPEG, TIFF, BMP, WebP, GIF).
 - Assigns a main category with a fast built-in classifier (German keyword seeds plus Naive Bayes that learns from your manual category choices); no LLM needed.
-- Classifies every document with Claude (Haiku, through the Claude CLI) for date, category, tags, filename slug, and summary; see "Claude classification, night window and budget". No local LLM is involved.
+- Classifies every document with Claude (Haiku, through the Claude CLI) for date, category, tags, filename slug, and summary; see "Claude classification, night window and budget". Settings → AI & classification has a selector "Klassifizierung" (Claude Haiku, default; Lokales LLM (Ollama), optional; Heuristik). The local LLM has no night window and is never counted in the Claude budget or usage log.
 - Falls back to deterministic rules for the file name when Claude fails or has not run yet.
 - Stores documents under `archive/YYYY/YYYY-MM-DD_slug.<original-extension>` and detects duplicates by SHA-256.
 - Keeps searchable metadata in `data/index.csv`.
@@ -146,6 +146,8 @@ Restart DOGGS after changing `.env`. Relative local paths are resolved from the 
 | `CLAUDE_INPUT_CHARS` | Maximum characters sent to Claude | `6000` |
 | `CLAUDE_NIGHT_START` / `CLAUDE_NIGHT_END` | Window (Europe/Berlin) for automatic Claude calls | `01:00` / `06:00` |
 | `CLAUDE_DAILY_BUDGET_EUR` | Local daily budget estimate for automatic calls | `1.00` |
+| `CLASSIFY_BACKEND` | Classification backend: `claude` (Haiku), `ollama` (optional local LLM, uses `AI_MODEL`) or `heuristic`. Also the Settings selector "Klassifizierung"; setting it here locks the selector | `claude` |
+| `CLAUDE_USAGE_PATH` | Token usage log (see "Claude token usage log") | `./cache/claude_usage.jsonl` |
 | `FAST_MIN_CONFIDENCE` | Minimum confidence before the fast classifier assigns a category | `0.6` |
 | `EMBED_MODEL` | Ollama embedding model for semantic search (empty disables embeddings; keyword search still works; also selectable in Settings → AI & classification when not set in `.env`) | `jina/jina-embeddings-v2-base-de` |
 | `SEARCH_DB_PATH` | Local search index (a rebuildable cache; keep it out of synced folders) | `./cache/search.sqlite` |
@@ -353,3 +355,25 @@ claude mcp add doggs-index -- /mnt/data/projects/doggs/.venv/bin/python /mnt/dat
 - **Automatic** calls only run between `CLAUDE_NIGHT_START` and `CLAUDE_NIGHT_END` (Europe/Berlin, default 01:00 to 06:00) and only while the local daily budget `CLAUDE_DAILY_BUDGET_EUR` (default 1.00) is not used up. Documents arriving at other times are archived with heuristic names and marked `pending_llm`; the next window classifies them from the cached text. Other `llm_status` values: `no_text` (no text; run OCR, after which it becomes `pending_llm`) and `llm_failed` (Claude failed; not retried automatically).
 - **Manual** actions (Re-extract, Neu klassifizieren) run at any time after a confirmation that shows the remaining budget; they are not blocked by the window or the budget, but they are counted in it.
 - The budget is a **local estimate**: the Claude CLI does not expose the remaining quota or the real cost. DOGGS sums token counts (from the CLI report, otherwise the text length) times `CLAUDE_PRICE_IN_PER_MTOK` / `CLAUDE_PRICE_OUT_PER_MTOK` and `CLAUDE_USD_TO_EUR` in `cache/claude_budget.json` (date, call count, estimated cost). It limits what DOGGS starts; it does not read or protect your actual account.
+
+### Claude token usage log
+
+Every Claude CLI call is appended to `cache/claude_usage.jsonl` (override with `CLAUDE_USAGE_PATH`), one JSON object per line. Local LLM calls are not logged. The file holds only ids, file names, counts and numbers, never document text or prompts. It is **append-only**: DOGGS never rotates or deletes it. At a few hundred bytes per call it stays small; archive it yourself when you like (stop or ignore it, move the file away, DOGGS starts a new one).
+
+`"type":"call"` lines, one per CLI call:
+
+| Field | Meaning |
+| --- | --- |
+| `ts` | ISO timestamp with timezone (Europe/Berlin) |
+| `doc_id`, `file` | Document id (first 16 hex characters of the SHA-256) and file name |
+| `trigger` | `auto` (scan of new files), `queue` (night queue), `manual_reextract`, `manual_reclassify` |
+| `run_id` | Short id (8 characters), created once per scan or per manual action; a scan and the queue it starts share one id |
+| `model` | `CLAUDE_MODEL` used |
+| `input_tokens`, `output_tokens`, `cache_tokens` | As reported by the CLI; `input_tokens` excludes cache tokens; `cache_tokens` is cache creation plus cache read, null when not reported |
+| `cost_usd`, `cost_eur` | Estimate from the token counts and `CLAUDE_PRICE_IN_PER_MTOK`, `CLAUDE_PRICE_OUT_PER_MTOK`, `CLAUDE_USD_TO_EUR` (cache tokens priced like input); not the real bill |
+| `ok`, `error` | Success flag; on failure a short code: `timeout`, `cli_start`, `cli_exit`, `not_json`, `cli_error` |
+| `usage_missing` | 1 when the CLI reported no token usage (token and cost fields are then null, nothing is invented); failed calls count here too |
+
+`"type":"run_summary"` lines are written when a scan or manual action that made at least one call finishes: `run_id`, `trigger`, `documents`, `calls`, total `input_tokens`, `output_tokens`, `cache_tokens`, `cost_usd`, `cost_eur`, `failures`, `usage_missing`. Totals sum the non-null values only.
+
+Read it with `GET /api/claude/usage` (read-only): query `day` (`YYYY-MM-DD`, default today in Europe/Berlin) and optional `run_id` (without `day`, the run is reported across all days). The answer has `totals`, `by_trigger`, `by_run`, `by_document` (top 50 by cost) and the last 50 calls (`recent_calls`, newest first). Quick look from a shell: `jq -s 'map(select(.type=="call")) | group_by(.ts[:10]) | map({day: .[0].ts[:10], calls: length, eur: (map(.cost_eur // 0) | add)})' cache/claude_usage.jsonl`.

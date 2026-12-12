@@ -25,7 +25,7 @@ class ReclassifyTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(dir=self.storage.name)
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name); (root / "archive").mkdir()
-        paths = patch.multiple(self.doggs, CSV_PATH=root / "index.csv", SETTINGS_PATH=root / "settings.json", ARCHIVE_DIR=root / "archive")
+        paths = patch.multiple(self.doggs, CSV_PATH=root / "index.csv", SETTINGS_PATH=root / "settings.json", ARCHIVE_DIR=root / "archive", CLAUDE_USAGE_PATH=root / "usage.jsonl", CLAUDE_BUDGET_PATH=root / "budget.json")
         paths.start(); self.addCleanup(paths.stop)
         cache = patch.dict(self.doggs.INDEX_CACHE, {"signature": None, "rows": (), "loaded_at": 0.0}, clear=True)
         cache.start(); self.addCleanup(cache.stop)

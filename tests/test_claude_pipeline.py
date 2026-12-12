@@ -80,7 +80,7 @@ class PipelineTests(unittest.TestCase):
         for name in ("archive", "incoming", "duplicates"): (root / name).mkdir()
         self.root, self.archive = root, root / "archive"
         paths = patch.multiple(self.doggs, CSV_PATH=root / "index.csv", SETTINGS_PATH=root / "settings.json", ARCHIVE_DIR=root / "archive",
-                               DUPLICATE_DIR=root / "duplicates", CLAUDE_BUDGET_PATH=root / "budget.json")
+                               DUPLICATE_DIR=root / "duplicates", CLAUDE_BUDGET_PATH=root / "budget.json", CLAUDE_USAGE_PATH=root / "usage.jsonl")
         paths.start(); self.addCleanup(paths.stop)
         cache = patch.dict(self.doggs.INDEX_CACHE, {"signature": None, "rows": (), "loaded_at": 0.0}, clear=True)
         cache.start(); self.addCleanup(cache.stop)

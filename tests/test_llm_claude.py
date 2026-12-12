@@ -193,7 +193,7 @@ class AppFallback(unittest.TestCase):
     def tearDownClass(cls): cls.tmp.cleanup()
 
     def setUp(self):
-        patcher = mock.patch.object(self.app, "CLAUDE_BUDGET_PATH", Path(self.tmp.name) / "budget.json"); patcher.start(); self.addCleanup(patcher.stop)
+        patcher = mock.patch.multiple(self.app, CLAUDE_BUDGET_PATH=Path(self.tmp.name) / "budget.json", CLAUDE_USAGE_PATH=Path(self.tmp.name) / "usage.jsonl"); patcher.start(); self.addCleanup(patcher.stop)
 
     def test_default_model_is_haiku_4_5(self):
         self.assertEqual("claude-haiku-4-5", lc.settings_from_env({})["model"])
