@@ -123,6 +123,29 @@ class ClassifyBackendTests(unittest.TestCase):
             data = self.doggs.app.test_client().get("/api/status").get_json()
         self.assertEqual("heuristic", data["classify_backend"])
 
+    def test_status_label_names_the_classifier_not_ollama(self):
+        labels = {"claude": "Claude Haiku", "ollama": "Lokales LLM (Ollama)", "heuristic": "Heuristik"}
+        for backend, label in labels.items():
+            for cached in (False, True):  # the 15 s cache must not freeze the label
+                self.backend(backend)
+                if not cached: self.doggs.STATUS_CACHE["payload"] = None
+                with patch.object(self.doggs.requests, "get", side_effect=self.doggs.requests.RequestException("x")):
+                    data = self.doggs.app.test_client().get("/api/status").get_json()
+                self.assertEqual(label, data["classify_backend_label"])
+                self.assertEqual(backend, data["classify_backend"])
+        with patch.object(self.doggs, "AI_MODE", "heuristic"):
+            self.backend("claude")
+            self.assertFalse(self.doggs.app.test_client().get("/api/status").get_json()["embeddings_enabled"])
+
+    def test_footer_markup_and_script_use_the_backend_label(self):
+        client = self.doggs.app.test_client()
+        html = client.get("/").get_data(as_text=True)
+        self.assertIn("Status wird geladen", html)
+        self.assertIn('id="modelStatus"', html); self.assertIn('id="ollamaItem"', html)
+        js = client.get("/static/js/app.js").get_data(as_text=True)
+        self.assertNotIn("'Ollama connected'", js)
+        self.assertIn("classify_backend_label", js); self.assertIn("Suche/Embeddings", js)
+
 
 if __name__ == "__main__":
     unittest.main()

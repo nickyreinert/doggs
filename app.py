@@ -2064,12 +2064,19 @@ def rerun_file_pipeline(row_id):
     threading.Thread(target=run_normal_pipeline, args=(row_id,), daemon=True).start()
     return jsonify({"started": True})
 
+CLASSIFY_BACKEND_LABELS = {"claude": "Claude Haiku", "ollama": "Lokales LLM (Ollama)", "heuristic": "Heuristik"}
+
+def live_status_fields():
+    """Fields that must never come from the 15 s status cache: the active classifier and what Ollama is used for."""
+    return {"claude": claude_status(), "classify_backend": CLASSIFY_BACKEND, "classify_backend_label": CLASSIFY_BACKEND_LABELS.get(CLASSIFY_BACKEND, CLASSIFY_BACKEND),
+            "embeddings_enabled": AI_MODE == "ollama", "ollama_enabled": AI_MODE == "ollama" or CLASSIFY_BACKEND == "ollama"}
+
 @app.route("/api/status")
 def api_status():
     """Report local service configuration without making Ollama a dependency."""
     now = time.monotonic()
     if STATUS_CACHE["payload"] and now - STATUS_CACHE["checked_at"] < 15 and RESCAN_STATE["state"] not in {"queued", "running"}:
-        return jsonify({**STATUS_CACHE["payload"], "claude": claude_status()})
+        return jsonify({**STATUS_CACHE["payload"], **live_status_fields()})
 
     available, error = [], ""
     connected = False
@@ -2094,12 +2101,10 @@ def api_status():
         except OSError: continue  # Moved by the pipeline while listing.
         waiting.append({"name": path.name, "size": size, "state": "processing" if path.name == PIPELINE_STATE["processing"] else "waiting"})
     payload = {
-        "ollama_enabled": AI_MODE == "ollama" or CLASSIFY_BACKEND == "ollama",
-        "classify_backend": CLASSIFY_BACKEND,
+        **live_status_fields(),
         "ollama_connected": connected,
         "ollama_url": OLLAMA_URL,
         "model": AI_MODEL,
-        "claude": claude_status(),
         "ocr_auto": OCR_AUTO,
         "model_available": AI_MODEL in available,
         "error": error,

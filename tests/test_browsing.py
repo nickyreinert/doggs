@@ -200,6 +200,17 @@ class BrowsingTests(unittest.TestCase):
         self.assertEqual(len(self.client.get("/api/index?missing_ocr=0").json["files"]), 3)
         self.assertEqual(self.client.get("/api/index?missing_ocr=1&q=nothing-matches").json["files"], [])
 
+    def test_selection_hooks_are_in_page_assets(self):
+        html = self.client.get("/").get_data(as_text=True)
+        for hook in ('id="selectionBar"', 'id="selectionCount"', 'id="files"'):
+            self.assertIn(hook, html)
+        js = self.client.get("/static/js/app.js").get_data(as_text=True)
+        css = self.client.get("/static/css/app.css").get_data(as_text=True)
+        self.assertIn("classList.toggle('multi'", js)
+        self.assertIn("' multi'", js)  # rows are rendered with the class, so re-render/view switch/load more keep it
+        for selector in (".view-compact .file.multi", ".view-columns .file.multi", ".file.multi .thumb::after"):
+            self.assertIn(selector, css)
+
     def test_page_has_new_controls_and_no_save_ocr_action(self):
         html = self.client.get("/").get_data(as_text=True)
         self.assertNotIn("saveOcr", html)

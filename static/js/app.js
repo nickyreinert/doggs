@@ -386,7 +386,7 @@ function renderFiles(list, append = false) {
   if (!append && signature === renderedSignature && e.childElementCount) { markActiveFile(); return }
   renderedSignature = signature;
   if (!append) e.replaceChildren();
-  if (!files.length) { e.innerHTML = '<div class="empty">No documents match these filters.</div>'; return }
+  if (!files.length) { e.innerHTML = '<div class="empty">No documents match these filters.</div>'; markActiveFile(); return }
   const groups = new Map([...e.querySelectorAll('.year-group')].map(group => [group.dataset.year, group]));
   const batches = new Map();
   list.forEach(f => {
@@ -411,6 +411,7 @@ function renderFiles(list, append = false) {
   });
   batches.forEach((fragment, year) => groups.get(year).querySelector('.year-items').append(fragment));
   updateLoadMore();
+  markActiveFile();
 }
 
 function fileCard(f) {
@@ -420,6 +421,7 @@ function fileCard(f) {
   b.tabIndex = 0;
   b.draggable = true;
   b.className = 'file' + (state.selected?.id === f.id ? ' active' : '') + (multi.has(f.id) ? ' multi' : '');
+  b.setAttribute('aria-pressed', multi.has(f.id) ? 'true' : 'false');
   b.dataset.fileId = f.id;
   b.innerHTML = '<div class="thumb"><span class="type-label"></span></div><div class="body"><div class="meta"><span class="card-category"></span><span class="card-date"></span></div><div class="title"></div><div class="summary"></div><div class="card-tags"></div></div>';
   b.querySelector('.type-label').textContent = f.type || 'file';
@@ -491,9 +493,12 @@ function markActiveFile() {
   document.querySelectorAll('#files .file').forEach(card => {
     card.classList.toggle('active', card.dataset.fileId === state.selected?.id);
     card.classList.toggle('multi', multi.has(card.dataset.fileId));
+    card.setAttribute('aria-pressed', multi.has(card.dataset.fileId) ? 'true' : 'false');
   });
+  // Header count and row highlight share one state (`multi`); ids hidden by a filter are counted separately so the numbers always add up.
+  const shown = document.querySelectorAll('#files .file.multi').length, hidden = multi.size - shown;
   $('selectionBar').hidden = multi.size < 2;
-  $('selectionCount').textContent = multi.size + ' documents selected';
+  $('selectionCount').textContent = multi.size + ' documents selected' + (hidden > 0 ? ' (' + shown + ' shown, ' + hidden + ' not in the current list)' : '');
 }
 
 function toggleMulti(id) {
@@ -1027,12 +1032,16 @@ async function removeSelectedDocument() {
 async function refreshStatus() {
   try {
     const s = await (await fetch('/api/status')).json(), p = s.pipeline;
+    // The footer names the active classifier; Ollama is listed separately and only for what it is used for (search embeddings, or the local classifier when selected).
+    const backend = s.classify_backend || 'claude', c = s.claude || {};
+    const ollamaRole = backend === 'ollama' ? 'Lokales LLM' : s.embeddings_enabled ? 'Suche/Embeddings' : '';
+    $('ollamaItem').hidden = !ollamaRole;
     $('ollamaDot').className = 'dot ' + (s.ollama_connected ? 'ok' : 'warn');
-    $('ollamaStatus').textContent = s.ollama_connected ? 'Ollama connected' : s.error || 'Ollama unavailable';
-    
-    const c = s.claude || {};
-    if (s.classify_backend && s.classify_backend !== 'claude') { $('modelStatus').textContent = s.classify_backend === 'ollama' ? 'Local LLM ' + (s.model || '') + ' (not counted in the Claude budget)' : 'Heuristics only'; setTip($('modelStatus'), 'Klassifizierung ohne Claude. Das lokale Modell zählt nicht ins Claude-Budget.'); } else {
-    $('modelStatus').textContent = c.model ? 'Claude ' + c.model + ' · ' + (c.automatic_allowed ? 'auto on' : c.budget_exhausted ? 'budget used up today' : 'auto from ' + c.night_start) + ' · ' + Number(c.spent_eur).toFixed(2) + '/' + Number(c.daily_budget_eur).toFixed(2) + ' EUR (est.)' : '';
+    $('ollamaStatus').textContent = 'Ollama (' + ollamaRole + '): ' + (s.ollama_connected ? 'connected' : s.error || 'unavailable');
+    if (backend === 'ollama') { $('modelStatus').textContent = (s.classify_backend_label || 'Lokales LLM (Ollama)') + ' ' + (s.model || '') + ' · not counted in the Claude budget'; setTip($('modelStatus'), 'Klassifizierung mit dem lokalen Modell. Es zählt nicht ins Claude-Budget.'); }
+    else if (backend === 'heuristic') { $('modelStatus').textContent = s.classify_backend_label || 'Heuristik'; setTip($('modelStatus'), 'Klassifizierung ohne Claude, nur mit Heuristiken.'); }
+    else {
+    $('modelStatus').textContent = c.model ? 'Claude ' + c.model + ' · ' + (c.automatic_allowed ? 'auto on' : c.budget_exhausted ? 'budget used up today' : 'auto from ' + c.night_start) + ' · ' + Number(c.spent_eur).toFixed(2) + '/' + Number(c.daily_budget_eur).toFixed(2) + ' EUR (est.)' : (s.classify_backend_label || 'Claude Haiku');
     setTip($('modelStatus'), c.model ? 'Claude-Status: Modell, ob automatische Läufe erlaubt sind, und das heute geschätzte Budget. Lokale Schätzung aus Token-Zahlen und konfigurierten Preisen; die Claude-CLI zeigt das echte Kontingent nicht an. Automatische Aufrufe laufen ' + c.night_start + '-' + c.night_end + ' Uhr (Europe/Berlin), manuelle Aktionen jederzeit.' : ''); }
     const rescan = s.rescan || {};
     const rescanActive = ['queued', 'running'].includes(rescan.state);
@@ -1052,7 +1061,7 @@ async function refreshStatus() {
     const unsupported = p.unsupported || [];
     $('pipelineError').textContent = rescan.error || p.last_error || (unsupported.length ? 'Unsupported files left in the incoming folder: ' + unsupported.slice(0, 5).join(', ') + (unsupported.length > 5 ? ' …' : '') : '');
   } catch {
-    $('ollamaStatus').textContent = 'Status unavailable';
+    $('ollamaItem').hidden = false; $('ollamaStatus').textContent = 'Status unavailable';
   }
 }
 
