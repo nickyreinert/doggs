@@ -12,30 +12,34 @@
       if (t === 'midnight') t = 'dark';
       if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
       if (localStorage.getItem('doggs-sidebar') === 'closed') document.documentElement.classList.add('sidebar-closed');
+      document.documentElement.classList.add(localStorage.getItem('doggs-view') === 'columns' ? 'view-columns' : 'view-compact');
     } catch (e) {}
   </script>
 </head>
 <body>
 <header class="topbar" id="appHeader">
-  <button type="button" class="icon-button" id="sidebarToggle" title="Toggle filters (Ctrl+B)" aria-label="Toggle filters" aria-controls="sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <button type="button" class="icon-button" id="sidebarToggle" data-tip="Filterleiste ein- oder ausblenden (Strg+B)" aria-label="Filter ein-/ausblenden" aria-controls="sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
   <div class="brand"><span class="brand-logo">🐶🐶</span><span class="brand-name">DOGGS</span></div>
   <label class="search" for="query">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="query" type="search" placeholder="Search title, summary, filename…" autocomplete="off">
+    <input id="query" type="search" placeholder="Search title, summary, filename…" autocomplete="off" data-tip="Durchsucht Titel, Zusammenfassung, Dateiname und gespeicherten OCR-Text.">
     <kbd>Ctrl Q</kbd>
   </label>
   <span class="result-count" id="resultCount"></span>
   <div class="topbar-actions">
-    <button type="button" class="button small" id="reclassifyButton" title="Re-run the Claude classification for a selection of documents">Neu klassifizieren</button>
-    <button type="button" class="icon-button" id="previewToggle" title="Toggle preview (Ctrl+E)" aria-label="Toggle preview" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
-    <button type="button" class="icon-button" id="settingsButton" title="Settings (Ctrl+S)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <div class="view-switch" role="group" aria-label="Ansicht der Dokumentliste">
+      <button type="button" id="viewCompact" data-view="compact" aria-pressed="true" data-tip="Kompakt: eine lange Liste, ein Dokument pro Zeile.">Kompakt</button>
+      <button type="button" id="viewColumns" data-view="columns" aria-pressed="false" data-tip="Spalten: mehrere Spalten nebeneinander, zeigt mehr Dokumente auf einmal.">Spalten</button>
+    </div>
+    <button type="button" class="icon-button" id="previewToggle" data-tip="Vorschau ein- oder ausblenden (Strg+E)" aria-label="Vorschau ein-/ausblenden" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
+    <button type="button" class="icon-button" id="settingsButton" data-tip="Einstellungen öffnen (Strg+S)" aria-label="Einstellungen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
 </header>
 <div class="shell">
   <aside class="sidebar" id="sidebar" aria-label="Filters">
     <div class="sidebar-head">
       <span>Filters</span>
-      <button type="button" class="link-button" id="resetFilters">Reset all</button>
+      <button type="button" class="link-button" id="resetFilters" data-tip="Alle Filter und die Suche zurücksetzen.">Reset all</button>
     </div>
     <section class="facet">
       <h4 id="yearsLabel">Year <kbd>Ctrl Y</kbd></h4>
@@ -50,17 +54,23 @@
       <div class="facet-list facet-inline" id="types" role="group" aria-labelledby="typesLabel"></div>
     </section>
     <section class="facet">
-      <label class="toggle-row" for="duplicates">
+      <label class="toggle-row" for="duplicates" data-tip="Zeigt nur Dokumente, die mehrfach vorhanden sind (gleicher Inhalt).">
         <input id="duplicates" type="checkbox" role="switch">
         <span class="toggle-track" aria-hidden="true"></span>
         <span class="toggle-label">Duplicates only</span>
         <span class="count" id="duplicateCount">0</span>
       </label>
-      <button type="button" class="button danger-soft small" id="cleanDuplicatesButton" hidden>Remove all duplicate copies</button>
+      <label class="toggle-row" for="missingOcr" data-tip="Zeigt nur Dokumente ohne gespeicherten OCR-Text, z. B. um sie gezielt per OCR nachzuholen.">
+        <input id="missingOcr" type="checkbox" role="switch">
+        <span class="toggle-track" aria-hidden="true"></span>
+        <span class="toggle-label">OCR fehlt</span>
+        <span class="count" id="missingOcrCount">0</span>
+      </label>
+      <button type="button" class="button danger-soft small" id="cleanDuplicatesButton" data-tip="Behält von jeder Dublettengruppe nur ein Original; die Kopien landen im Papierkorb-Ordner." hidden>Remove all duplicate copies</button>
     </section>
     <section class="facet facet-tags">
       <h4>Tags <kbd>Ctrl F</kbd></h4>
-      <input id="tagSearch" class="tag-search" type="search" placeholder="Find a tag…" autocomplete="off">
+      <input id="tagSearch" class="tag-search" type="search" placeholder="Find a tag…" autocomplete="off" data-tip="Tag-Liste durchsuchen. Ein Klick auf einen Tag filtert die Dokumentliste.">
       <div class="tag-cloud" id="tags"></div>
     </section>
   </aside>
@@ -74,7 +84,7 @@
       </div>
       <section class="browser" id="files" aria-label="Documents"></section>
     </div>
-    <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
+    <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" data-tip="Ziehen, um die Breite der Liste zu ändern."></div>
     <section class="preview" id="preview" aria-label="Document preview">
       <div class="preview-head">
         <div class="preview-head-info">
@@ -84,11 +94,13 @@
         </div>
         <div class="preview-head-actions">
           <div class="editor-actions" id="editorActions" hidden>
-            <button type="button" class="button primary" id="saveDetails">Save</button>
-            <button type="button" class="button" id="runLlm" title="Re-run the Claude (Haiku) classification for this document; asks for confirmation and shows the remaining local budget estimate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg><span>Re-extract</span></button>
-            <a class="icon-button" id="openOriginal" target="_blank" rel="noopener" title="Open original in a new tab" aria-label="Open original in a new tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
+            <button type="button" class="button primary" id="saveDetails" data-tip="Titel, Kategorie, Ordner, Zusammenfassung, Tags und Dateiname dieses Dokuments speichern.">Save</button>
+            <button type="button" class="button" id="runOcr" data-tip="Liest nur den oberen Bereich der ersten Seite per OCR (Tesseract) und speichert den Text. Ruft Claude nicht auf."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg><span>OCR ausführen</span></button>
+            <button type="button" class="button" id="runOcrAll" data-tip="Liest alle Seiten per OCR (Tesseract) und speichert den Text. Dauert bei langen Dokumenten länger. Ruft Claude nicht auf."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 9h10M7 12h10M7 15h10"/></svg><span>OCR alle Seiten</span></button>
+            <button type="button" class="button" id="runLlm" data-tip="Dieses eine Dokument mit Claude (Haiku) neu klassifizieren: Datum, Kategorie, Tags, Dateiname, Zusammenfassung. Fragt vorher nach und zeigt das lokale Restbudget; die Kosten zählen ins Tagesbudget."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg><span>Dieses Dokument neu klassifizieren</span></button>
+            <a class="icon-button" id="openOriginal" target="_blank" rel="noopener" data-tip="Original in neuem Tab öffnen" aria-label="Original in neuem Tab öffnen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
           </div>
-          <button type="button" class="icon-button" id="closePreview" title="Close preview (Esc)" aria-label="Close preview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+          <button type="button" class="icon-button" id="closePreview" data-tip="Vorschau schließen (Esc)" aria-label="Vorschau schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         </div>
       </div>
       <div class="preview-body" id="previewBody">
@@ -136,17 +148,12 @@
             <summary>Metadata &amp; OCR <kbd>Ctrl M</kbd></summary>
             <section class="meta-panel" id="metaPanel">
               <div class="meta-values" id="metaValues"></div>
-              <div class="ocr-actions">
-                <button type="button" class="button small" id="runOcr"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg><span>Run OCR</span></button>
-                <label class="check"><input id="allPages" type="checkbox"> All pages</label>
-                <button type="button" class="button small" id="saveOcr">Save OCR text</button>
-              </div>
-              <textarea id="ocrText" placeholder="Run OCR or paste corrected text here." aria-label="OCR text"></textarea>
+              <textarea id="ocrText" placeholder="Noch kein OCR-Text gespeichert. Mit „OCR ausführen“ oder „OCR alle Seiten“ oben im Dokumentkopf erzeugen." aria-label="OCR-Text (gespeichert, nur lesbar)" readonly></textarea>
             </section>
           </details>
           <div class="editor-status" id="editorStatus" role="status"></div>
           <div class="inspector-danger">
-            <button type="button" class="button danger-soft" id="removeDocument" title="Move this document to the trash folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3"/></svg><span>Remove document</span></button>
+            <button type="button" class="button danger-soft" id="removeDocument" data-tip="Dokument in den Papierkorb-Ordner verschieben."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3"/></svg><span>Remove document</span></button>
           </div>
         </div>
       </div>
@@ -162,14 +169,17 @@
 </div>
 <footer class="statusbar">
   <div class="footer-bar">
-    <span class="status-item"><span class="dot" id="ollamaDot"></span><span id="ollamaStatus">Checking Ollama…</span></span>
-    <span class="status-item muted" id="modelStatus"></span>
-    <button type="button" class="status-item status-pipeline" id="pipelineSummary" title="Show pipeline (Ctrl+Space)"><span id="pipelineCount">Pipeline</span></button>
+    <span class="status-item" id="ollamaItem" tabindex="0" data-tip="Zeigt, ob der lokale Ollama-Server erreichbar ist. Er wird nur für die semantische Suche (Embeddings) und optional als lokales Klassifizierungsmodell genutzt."><span class="dot" id="ollamaDot"></span><span id="ollamaStatus">Checking Ollama…</span></span>
+    <span class="footer-claude">
+      <span class="status-item muted" id="modelStatus" tabindex="0"></span>
+      <button type="button" class="button ghost small" id="reclassifyButton" data-tip="Wählt Dokumente aus (nach Jahr und den Listenfiltern) und lässt Claude Haiku Datum, Kategorie, Tags, Dateiname und Zusammenfassung neu bestimmen. Kostet Claude-Aufrufe: vorher werden Anzahl und geschätzte Kosten angezeigt und ein zweiter Klick bestätigt. Originaldateien werden nicht gelöscht.">Neu klassifizieren</button>
+    </span>
+    <button type="button" class="status-item status-pipeline" id="pipelineSummary" data-tip="Warteschlange und laufende Verarbeitung ein- oder ausklappen (Strg+Leertaste)"><span id="pipelineCount">Pipeline</span></button>
     <div class="footer-actions">
-      <button type="button" class="button ghost small" id="scanNow" title="Re-scan all documents (Ctrl+R)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span>Re-scan all</span></button>
-      <button type="button" class="button ghost small" id="stopScan" hidden title="Stop the re-scan (Ctrl+Shift+S)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg><span>Stop scan</span></button>
-      <button type="button" class="button ghost small" id="pausePipeline" title="Pause or resume the pipeline (Ctrl+P)">Pause pipeline</button>
-      <button type="button" class="icon-button small" id="pipelineToggle" title="Expand pipeline (Ctrl+Space)" aria-label="Expand pipeline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+      <button type="button" class="button ghost small" id="scanNow" data-tip="Liest alle indexierten Dokumente erneut ein: Text, schnelles OCR der ersten Seite und Heuristiken (Datum, Tags, Dateiname). Ruft Claude NICHT auf und verursacht keine Claude-Kosten. Claude läuft separat über „Neu klassifizieren“. (Strg+R)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span>Alle Dokumente neu einlesen (ohne Claude)</span></button>
+      <button type="button" class="button ghost small" id="stopScan" hidden data-tip="Das laufende Neu-Einlesen anhalten (Strg+Umschalt+S)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg><span>Einlesen stoppen</span></button>
+      <button type="button" class="button ghost small" id="pausePipeline" data-tip="Die Verarbeitung neuer Dokumente anhalten oder fortsetzen (Strg+P). Ein laufendes Dokument wird noch fertig bearbeitet.">Pipeline pausieren</button>
+      <button type="button" class="icon-button small" id="pipelineToggle" data-tip="Pipeline ausklappen (Strg+Leertaste)" aria-label="Pipeline ausklappen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
     </div>
   </div>
   <div class="pipeline" id="pipeline">
@@ -184,7 +194,7 @@
   <header class="settings-header">
     <h2 id="settingsTitle">Settings</h2>
     <span class="settings-dirty" id="settingsDirty" hidden>Unsaved changes</span>
-    <button type="button" class="icon-button" id="closeSettings" title="Close (Esc)" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <button type="button" class="icon-button" id="closeSettings" data-tip="Schließen (Esc)" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </header>
   <div class="settings-body">
     <nav class="settings-nav" aria-label="Settings sections">
@@ -211,7 +221,7 @@
           <input id="generalArchive" placeholder="./archive">
           <p class="setting-hint">Processed documents are filed here in one folder per year.</p>
         </div>
-          <label class="toggle" for="generalOcrAuto" title="Off: OCR runs only when you start it (Run OCR, Re-scan all, full scan)."><input id="generalOcrAuto" type="checkbox"><span><strong>Automatic OCR for new documents</strong><small>When off, scans without a text layer wait until you run OCR yourself. Existing OCR results are always kept in the index.</small></span></label>
+          <label class="toggle" for="generalOcrAuto" data-tip="Aus: OCR läuft nur, wenn Sie es starten (OCR ausführen, OCR alle Seiten, Alle Dokumente neu einlesen)."><input id="generalOcrAuto" type="checkbox"><span><strong>Automatic OCR for new documents</strong><small>When off, scans without a text layer wait until you run OCR yourself. Existing OCR results are always kept in the index.</small></span></label>
           <label class="toggle" for="generalRecursive"><input id="generalRecursive" type="checkbox"><span><strong>Scan subfolders</strong><small>Also pick up documents in folders below the incoming folder.</small></span></label>
         </div>
         <div class="settings-card">
@@ -261,7 +271,7 @@
         </div>
       </section>
       <section class="settings-pane" data-pane="ai" hidden>
-        <div class="pane-head"><h3>AI &amp; classification</h3><p>Every document is classified by Claude (Haiku) from the top half of its first page, automatically only in the night window and within the daily budget (see <code>CLAUDE_*</code> in <code>.env</code>), and at any time on “Re-extract” or “Neu klassifizieren”. Optionally, “Klassifizierung” switches to a local Ollama model or to heuristics only; the local model is not counted in the Claude budget. Otherwise Ollama is only used for search embeddings.</p></div>
+        <div class="pane-head"><h3>AI &amp; classification</h3><p>Every document is classified by Claude (Haiku) from the top half of its first page, automatically only in the night window and within the daily budget (see <code>CLAUDE_*</code> in <code>.env</code>), and at any time on “Dieses Dokument neu klassifizieren” or “Neu klassifizieren”. Optionally, “Klassifizierung” switches to a local Ollama model or to heuristics only; the local model is not counted in the Claude budget. Otherwise Ollama is only used for search embeddings.</p></div>
         <div class="settings-card">
           <h4>Classification</h4>
           <div class="setting-grid two">
@@ -388,7 +398,7 @@
   <div class="reclassify-shell">
     <header class="settings-header">
       <h2 id="reclassifyTitle">Neu klassifizieren (Claude)</h2>
-      <button type="button" class="icon-button" id="reclassifyClose" title="Schließen (Esc)" aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <button type="button" class="icon-button" id="reclassifyClose" data-tip="Schließen (Esc)" aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <div class="reclassify-body">
       <p class="meta">Es gelten die Filter der Liste (Suche, Kategorie, Typ, Tags). Das Jahr kann hier frei gesetzt werden, z. B. <code>2025, 2026</code>. Duplikate werden nicht berücksichtigt.</p>
@@ -413,6 +423,7 @@
     </footer>
   </div>
 </dialog>
+<script src="{{ url_for('static', filename='js/tooltip.js', v=asset_version('js/tooltip.js')) }}"></script>
 <script src="{{ url_for('static', filename='js/app.js', v=asset_version('js/app.js')) }}"></script>
 <script src="{{ url_for('static', filename='js/reclassify.js', v=asset_version('js/reclassify.js')) }}"></script>
 </body>

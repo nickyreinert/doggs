@@ -184,6 +184,40 @@ class BrowsingTests(unittest.TestCase):
         self.assertEqual(data["duplicates_count"], 1)
         self.assertEqual(data["files"][0]["duplicate_count"], 1)
 
+    def test_missing_ocr_filter_and_count(self):
+        self.doggs.write_rows([
+            self.row("a", ocr_text="has text"),
+            self.row("b", ocr_text=""),
+            self.row("c", ocr_text="  \f \n"),
+        ])
+        everything = self.client.get("/api/index").json
+        self.assertEqual({row["id"] for row in everything["files"]}, {"a", "b", "c"})
+        self.assertEqual(everything["missing_ocr_count"], 2)
+        data = self.client.get("/api/index?missing_ocr=1").json
+        self.assertEqual({row["id"] for row in data["files"]}, {"b", "c"})
+        self.assertEqual(data["pagination"]["total"], 2)
+        # Other values do not switch the filter on, and it combines with the other filters.
+        self.assertEqual(len(self.client.get("/api/index?missing_ocr=0").json["files"]), 3)
+        self.assertEqual(self.client.get("/api/index?missing_ocr=1&q=nothing-matches").json["files"], [])
+
+    def test_page_has_new_controls_and_no_save_ocr_action(self):
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertNotIn("saveOcr", html)
+        self.assertNotIn("Save OCR text", html)
+        self.assertNotIn("OCR-Text speichern", html)
+        self.assertNotIn('id="allPages"', html)
+        for text in ("OCR fehlt", 'id="missingOcr"', "OCR ausführen", "OCR alle Seiten", "Alle Dokumente neu einlesen (ohne Claude)",
+                     'id="viewCompact"', 'id="viewColumns"', "Kompakt", "Spalten", "js/tooltip.js"):
+            self.assertIn(text, html)
+        # "Neu klassifizieren" lives in the footer next to the Claude status, not in the top bar.
+        footer = html.index('<footer class="statusbar">')
+        self.assertLess(html.index('id="modelStatus"'), html.index('id="reclassifyButton"'))
+        self.assertGreater(html.index('id="reclassifyButton"'), footer)
+        self.assertGreater(html.index('id="missingOcr"'), html.index('id="duplicates"'))
+        # Tooltips are custom (data-tip); only the preview iframe keeps a native title for accessibility.
+        import re
+        self.assertEqual(re.findall(r'<(\w+)[^>]*\stitle="', html.split("<body>")[1].split("<dialog")[0]), ["iframe"])
+
     def test_pagination_bounds_payload_and_covers_all_documents(self):
         self.doggs.write_rows([self.row(str(i), stored_path=f"2025/doc-{i:04}.txt") for i in range(145)])
         first = self.client.get("/api/index").json

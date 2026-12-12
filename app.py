@@ -1638,6 +1638,7 @@ def api_index():
     categories = set(filter(None, request.args.get("categories", "").split(",")))
     types = set(filter(None, request.args.get("types", "").lower().split(",")))
     duplicates = request.args.get("duplicates") == "1"
+    missing_ocr = request.args.get("missing_ocr") == "1"  # only documents without stored OCR text
     demo = request.args.get("demo") == "true"
     rows = demo_document_rows() if demo else read_rows()
     settings = read_settings()
@@ -1667,6 +1668,7 @@ def api_index():
     year_counts, category_counts, type_counts, tag_counts = Counter(), Counter(), Counter(), Counter()
     for row in search_rows(rows, query):
         if duplicates and row.get("file_hash") not in duplicate_hashes: continue
+        if missing_ocr and (row.get("ocr_text") or "").strip(): continue
         document_type = Path(row.get("stored_path", row.get("original_name", ""))).suffix.lower().removeprefix(".") or "unknown"
         tags = row_tags(row, settings)
         if tokens and not tokens.issubset(tags): continue
@@ -1703,6 +1705,7 @@ def api_index():
         "types": [{"value": value, "count": count, "selected": value in types} for value, count in sorted(type_counts.items())],
         "tags": [{"value": value, "count": count, "selected": value in tokens} for value, count in tag_counts.most_common(MAX_TOKEN_FACETS)],
         "duplicates_count": len(duplicate_hashes),
+        "missing_ocr_count": sum(1 for row in rows if row.get("location") != "duplicates" and not (row.get("ocr_text") or "").strip()),
         "favorite_tags": settings["favorite_tags"],
         "recent_tags": settings["recent_tags"],
         "files": [serialize(row) for row in page],

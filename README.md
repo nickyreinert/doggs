@@ -17,10 +17,13 @@ It has no cloud account, no database server, and no mandatory AI dependency.
 - Provides search, PDF preview, live Ollama/OCR status, and an expandable processing pipeline.
 - Filters documents by year, tags, duplicate state, and free-text search.
 - Shows inferred and custom document tags; tags can be added, removed, renamed, ignored, and used as filters.
-- Lets you edit document title, filename, archive year, summary, OCR text, and custom tags.
+- Lets you edit document title, filename, archive year, summary, and custom tags. OCR text is shown read-only and is always saved automatically; **OCR ausführen** (top region) and **OCR alle Seiten** (full OCR) sit in the document header.
 - Navigates the document list with the up and down arrow keys outside form fields.
 - Groups duplicate copies under one list item and provides a preview grid for reviewing or removing copies.
-- Reprocesses all indexed documents with first-page OCR and heuristics through **Re-Scan all** (Claude runs through **Neu klassifizieren**).
+- Reprocesses all indexed documents with first-page OCR and heuristics, without Claude, through **Alle Dokumente neu einlesen (ohne Claude)** in the footer (Claude runs through **Neu klassifizieren**, also in the footer next to the Claude status).
+- Switches the document list between **Kompakt** (one long list) and **Spalten** (several columns) in the header; the choice is kept in the browser (`localStorage` key `doggs-view`).
+- Filters documents without stored OCR text (**OCR fehlt**, `missing_ocr=1` on `/api/index`, next to "Duplicates only").
+- Uses custom tooltips (`static/js/tooltip.js`, `data-tip` attributes) instead of native `title` tooltips; they show instantly on hover and keyboard focus.
 - Provides screenshot data at `/?demo=true` without writing to the archive or CSV index.
 
 ## Quick start
@@ -279,7 +282,7 @@ AI_MODE=heuristic
 - Cards show a readable title, category, date, short summary, and up to three tags, with custom tags first.
 - The fixed menu button beside sidebar and quick tags provides favorite and rename actions without moving the tag list on hover. Quick tags also offer **Remove from this document** (if assigned) and **Remove from quick tags**; removing a shortcut keeps document tags intact. Renames carry through to Favorites and Latest.
 - **Details → Display title** gives the document your own name independently of the filename and embedded PDF title. Custom titles survive re-extraction and are searchable. Clear the field to restore an automatic title from PDF metadata, the summary, or a readable filename.
-- The detail view also edits filename, year, summary, OCR text, and custom tags. Changing the display title alone leaves the file on disk unchanged.
+- The detail view also edits filename, year, summary, and custom tags. Changing the display title alone leaves the file on disk unchanged.
 - **Settings → Appearance** chooses automatic (follows the system), light, or dark appearance.
 - Duplicate cards open a grid of all copies with per-copy removal.
 - The footer reports Ollama/model state, OCR readiness, queued inbox files, and processing errors.
@@ -349,11 +352,11 @@ claude mcp add doggs-index -- /mnt/data/projects/doggs/.venv/bin/python /mnt/dat
 ### OCR, caching and when Claude runs
 
 - OCR results are always stored in the index (`ocr_text`). Pages of a cached OCR text are separated by a form feed.
-- `OCR_AUTO=1` (default): OCR runs automatically for new incoming scans. `OCR_AUTO=0` (also a Settings toggle): OCR runs only when you start it (**Run OCR**, **Re-scan all**, full scan). The search index never starts OCR; it reads the cache.
-- Re-extract and Neu klassifizieren use the cached text and do not start OCR, except when a document has no text at all: then OCR runs once on page 1, the result is saved, and the response says so.
+- `OCR_AUTO=1` (default): OCR runs automatically for new incoming scans. `OCR_AUTO=0` (also a Settings toggle): OCR runs only when you start it (**OCR ausführen**, **OCR alle Seiten**, **Alle Dokumente neu einlesen (ohne Claude)**). The search index never starts OCR; it reads the cache.
+- "Dieses Dokument neu klassifizieren" (formerly Re-extract) and Neu klassifizieren use the cached text and do not start OCR, except when a document has no text at all: then OCR runs once on page 1, the result is saved, and the response says so.
 - Claude input is the top half of page 1 from the text layer, otherwise the cached OCR text (`extract_top.py` for Office and table formats).
 - **Automatic** calls only run between `CLAUDE_NIGHT_START` and `CLAUDE_NIGHT_END` (Europe/Berlin, default 01:00 to 06:00) and only while the local daily budget `CLAUDE_DAILY_BUDGET_EUR` (default 1.00) is not used up. Documents arriving at other times are archived with heuristic names and marked `pending_llm`; the next window classifies them from the cached text. Other `llm_status` values: `no_text` (no text; run OCR, after which it becomes `pending_llm`) and `llm_failed` (Claude failed; not retried automatically).
-- **Manual** actions (Re-extract, Neu klassifizieren) run at any time after a confirmation that shows the remaining budget; they are not blocked by the window or the budget, but they are counted in it.
+- **Manual** actions (Dieses Dokument neu klassifizieren, Neu klassifizieren) run at any time after a confirmation that shows the remaining budget; they are not blocked by the window or the budget, but they are counted in it.
 - The budget is a **local estimate**: the Claude CLI does not expose the remaining quota or the real cost. DOGGS sums token counts (from the CLI report, otherwise the text length) times `CLAUDE_PRICE_IN_PER_MTOK` / `CLAUDE_PRICE_OUT_PER_MTOK` and `CLAUDE_USD_TO_EUR` in `cache/claude_budget.json` (date, call count, estimated cost). It limits what DOGGS starts; it does not read or protect your actual account.
 
 ### Claude token usage log
