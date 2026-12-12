@@ -224,10 +224,37 @@ class BrowsingTests(unittest.TestCase):
         footer = html.index('<footer class="statusbar">')
         self.assertLess(html.index('id="modelStatus"'), html.index('id="reclassifyButton"'))
         self.assertGreater(html.index('id="reclassifyButton"'), footer)
+        self.assertGreater(html.index('id="reclassifyButton"'), html.index('id="footerActions"'))
         self.assertGreater(html.index('id="missingOcr"'), html.index('id="duplicates"'))
         # Tooltips are custom (data-tip); only the preview iframe keeps a native title for accessibility.
         import re
         self.assertEqual(re.findall(r'<(\w+)[^>]*\stitle="', html.split("<body>")[1].split("<dialog")[0]), ["iframe"])
+
+    def test_footer_has_status_group_then_actions_group(self):
+        html = self.client.get("/").get_data(as_text=True)
+        footer = html[html.index('<footer class="statusbar">'):]
+        status, actions = footer.index('class="footer-status"'), footer.index('class="footer-actions"')
+        self.assertLess(status, actions)
+        status_html, actions_html = footer[status:actions], footer[actions:footer.index('class="pipeline"')]
+        for ident in ("ollamaItem", "modelStatus", "pipelineSummary"):
+            self.assertIn(f'id="{ident}"', status_html)
+        for ident in ("pausePipeline", "scanNow", "reclassifyButton"):
+            self.assertIn(f'id="{ident}"', actions_html); self.assertNotIn(f'id="{ident}"', status_html)
+        order = [actions_html.index(f'id="{i}"') for i in ("pausePipeline", "scanNow", "reclassifyButton")]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(actions_html.count('class="button'), 4)  # Pause, re-scan, stop, re-classify
+
+    def test_js_has_no_global_t_and_first_run_check_fails_soft(self):
+        import re
+        root = Path(__file__).resolve().parents[1] / "static" / "js"
+        i18n = (root / "i18n.js").read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"^(?:const|let|var|function)\s+t\b", i18n, re.M))
+        self.assertIn("window.uiText", i18n)
+        for name in ("app.js", "reclassify.js"):
+            self.assertIsNone(re.search(r"(?<![\w.$'\"])t\(", (root / name).read_text(encoding="utf-8")), name)
+        app = (root / "app.js").read_text(encoding="utf-8")
+        self.assertIn("setupStatusUnavailable", app)
+        self.assertIn("AbortSignal.timeout", app)
 
     def test_pagination_bounds_payload_and_covers_all_documents(self):
         self.doggs.write_rows([self.row(str(i), stored_path=f"2025/doc-{i:04}.txt") for i in range(145)])

@@ -3,7 +3,7 @@
 (() => {
   const el = id => document.getElementById(id);
   const sel = { ids: [], chosen: new Set(), estimateUsd: null, estimateTokens: null, model: '', confirming: false, running: false, timer: null, poll: null };
-  const fmtUsd = v => v == null ? t('rcUnknown') : (v < 0.01 && v > 0 ? '< 0.01' : v.toFixed(2)) + ' USD';
+  const fmtUsd = v => v == null ? uiText('rcUnknown') : (v < 0.01 && v > 0 ? '< 0.01' : v.toFixed(2)) + ' USD';
   const headers = { 'Content-Type': 'application/json' };
 
   function filterQuery() {
@@ -19,15 +19,15 @@
   function render() {
     const total = sel.ids.length, n = sel.chosen.size, all = el('reclassifyAll');
     all.checked = total > 0 && n === total; all.indeterminate = n > 0 && n < total; all.disabled = !total || sel.running;
-    el('reclassifyAllLabel').textContent = t('rcAllLabel', { total });
-    el('reclassifySummary').textContent = n ? t('rcSummary', { n, cost: fmtUsd(sel.estimateUsd), model: sel.model, remaining: sel.remaining == null ? null : Number(sel.remaining).toFixed(2) }) : '';
+    el('reclassifyAllLabel').textContent = uiText('rcAllLabel', { total });
+    el('reclassifySummary').textContent = n ? uiText('rcSummary', { n, cost: fmtUsd(sel.estimateUsd), model: sel.model, remaining: sel.remaining == null ? null : Number(sel.remaining).toFixed(2) }) : '';
     el('reclassifyRun').disabled = !n || sel.running;
-    el('reclassifyRun').textContent = t(sel.confirming ? 'rcRunConfirm' : 'rcRun');
+    el('reclassifyRun').textContent = uiText(sel.confirming ? 'rcRunConfirm' : 'rcRun');
     const confirm = el('reclassifyConfirmText');
     confirm.hidden = !sel.confirming;
-    confirm.textContent = t('rcConfirmText', { n, cost: fmtUsd(sel.estimateUsd) });
+    confirm.textContent = uiText('rcConfirmText', { n, cost: fmtUsd(sel.estimateUsd) });
     el('reclassifyStop').hidden = !sel.running;
-    el('reclassifyCancel').textContent = t(sel.confirming ? 'rcBack' : 'rcClose');
+    el('reclassifyCancel').textContent = uiText(sel.confirming ? 'rcBack' : 'rcClose');
     document.querySelectorAll('#reclassifyList input').forEach(box => { box.checked = sel.chosen.has(box.dataset.id); box.disabled = sel.running; });
   }
 
@@ -47,7 +47,7 @@
   }
 
   async function load() {
-    el('reclassifyProgress').textContent = t('rcSearching');
+    el('reclassifyProgress').textContent = uiText('rcSearching');
     const d = await (await fetch('/api/reclassify/candidates?' + filterQuery())).json();
     sel.ids = d.ids; sel.chosen = new Set(); sel.confirming = false; sel.estimateUsd = null; sel.model = d.estimate?.model || '';
     const list = el('reclassifyList'); list.textContent = '';
@@ -61,8 +61,8 @@
     }
     const more = el('reclassifyMore');
     more.hidden = d.total <= d.items.length;
-    more.textContent = t('rcMore', { shown: d.items.length, total: d.total });
-    el('reclassifyProgress').textContent = d.running ? t('rcAlreadyRunning') : '';
+    more.textContent = uiText('rcMore', { shown: d.items.length, total: d.total });
+    el('reclassifyProgress').textContent = d.running ? uiText('rcAlreadyRunning') : '';
     render();
   }
 
@@ -70,8 +70,8 @@
     const s = (await (await fetch('/api/status')).json()).reclassify;
     if (!s) return;
     sel.running = s.state === 'running';
-    const failed = s.failed?.length ? t('rcFailed', { n: s.failed.length, reasons: [...new Set(s.failed.map(f => f.reason))].join('; ') }) : '';
-    if (s.state !== 'idle') el('reclassifyProgress').textContent = t('rcProgress', { current: s.current, total: s.total, ok: s.ok, ocr: s.ocr_ran, failed, state: s.state });
+    const failed = s.failed?.length ? uiText('rcFailed', { n: s.failed.length, reasons: [...new Set(s.failed.map(f => f.reason))].join('; ') }) : '';
+    if (s.state !== 'idle') el('reclassifyProgress').textContent = uiText('rcProgress', { current: s.current, total: s.total, ok: s.ok, ocr: s.ocr_ran, failed, state: s.state });
     if (!sel.running) { clearInterval(sel.poll); sel.poll = null; if (s.state !== 'idle') refresh(); }
     render();
   }
@@ -82,7 +82,7 @@
     const r = await fetch('/api/reclassify', { method: 'POST', headers, body: JSON.stringify({ ids, confirm: true, expected_count: ids.length }) });
     const d = await r.json().catch(() => ({}));
     sel.confirming = false;
-    if (!r.ok || !d.started) { el('reclassifyProgress').textContent = d.message || t('rcCouldNotStart'); render(); return; }
+    if (!r.ok || !d.started) { el('reclassifyProgress').textContent = d.message || uiText('rcCouldNotStart'); render(); return; }
     sel.running = true; render();
     sel.poll = setInterval(pollStatus, 1500); pollStatus();
   }

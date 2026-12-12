@@ -294,7 +294,7 @@ function tagMenuButton(tag, source, documentFile = null) {
   button.type = 'button';
   button.className = 'tag-menu-button' + (favoriteTags.includes(tag) ? ' favorite' : '');
   button.textContent = favoriteTags.includes(tag) ? '★' : '⋯';
-  const actionsLabel = t('tagActionsLabel', { tag });
+  const actionsLabel = uiText('tagActionsLabel', { tag });
   setTip(button, actionsLabel);
   button.setAttribute('aria-label', actionsLabel);
   button.setAttribute('aria-haspopup', 'menu');
@@ -437,7 +437,7 @@ function fileCard(f) {
     b.querySelector('.thumb').prepend(img);
   }
   b.querySelector('.title').textContent = f.title || f.name;
-  setTip(b, t('fileTip', { title: f.title || f.name, name: f.name }));
+  setTip(b, uiText('fileTip', { title: f.title || f.name, name: f.name }));
   const category = b.querySelector('.card-category');
   category.textContent = (f.category || f.classification || '').replace(/-/g, ' ');
   category.hidden = !category.textContent;
@@ -466,7 +466,7 @@ function fileCard(f) {
     badge.className = 'dupe-badge';
     const total = dupeCount + 1;
     badge.textContent = String(total);
-    setTip(badge, t('dupeBadgeTip', { total, dupes: dupeCount }));
+    setTip(badge, uiText('dupeBadgeTip', { total, dupes: dupeCount }));
     b.append(badge);
   }
   b.onclick = e => {
@@ -493,8 +493,8 @@ let documentCount = 0;
 // The re-scan button always names its scope: the selection if there is one, otherwise the whole archive.
 function updateRescanButton() {
   const n = multi.size;
-  $('scanNowLabel').textContent = t(n ? 'rescanLabelSelected' : 'rescanLabelAll');
-  setTip($('scanNow'), t(n ? 'rescanTipSelected' : 'rescanTipAll', { n }));
+  $('scanNowLabel').textContent = uiText(n ? 'rescanLabelSelected' : 'rescanLabelAll');
+  setTip($('scanNow'), uiText(n ? 'rescanTipSelected' : 'rescanTipAll', { n }));
 }
 
 function markActiveFile() {
@@ -506,7 +506,7 @@ function markActiveFile() {
   // Header count and row highlight share one state (`multi`); ids hidden by a filter are counted separately so the numbers always add up.
   const shown = document.querySelectorAll('#files .file.multi').length, hidden = multi.size - shown;
   $('selectionBar').hidden = multi.size < 2;
-  $('selectionCount').textContent = t('selectionCount', { n: multi.size, shown, hidden });
+  $('selectionCount').textContent = uiText('selectionCount', { n: multi.size, shown, hidden });
   updateRescanButton();
 }
 
@@ -595,7 +595,7 @@ function renderQuickTags(f) {
       b.textContent = (label === 'Favorites' ? '★ ' : '+ ') + tag;
       const done = targets.length === 1 && assigned.has(tag);
       b.disabled = done;
-      setTip(b, done ? t('tagAlreadyOnDocument') : targets.length > 1 ? t('tagAddToMany', { tag, n: targets.length }) : t('tagAddToOne', { tag }));
+      setTip(b, done ? uiText('tagAlreadyOnDocument') : targets.length > 1 ? uiText('tagAddToMany', { tag, n: targets.length }) : uiText('tagAddToOne', { tag }));
       b.onclick = () => bulkUpdate(targets, { tag }, '#' + tag);
       const chip = document.createElement('span');
       chip.className = 'quick-tag-wrap';
@@ -690,12 +690,12 @@ function renderDocumentTags(tags) {
       const filter = document.createElement('button');
       filter.className = 'document-tag-filter';
       filter.textContent = tag;
-      setTip(filter, t('tagFilterDocuments', { tag }));
+      setTip(filter, uiText('tagFilterDocuments', { tag }));
       filter.onclick = () => filterByDocumentTag(tag);
       chip.append(filter);
       const remove = document.createElement('button');
       remove.textContent = '−';
-      setTip(remove, t('tagRemoveFromDocument', { tag }));
+      setTip(remove, uiText('tagRemoveFromDocument', { tag }));
       remove.onclick = () => removeDocumentTag(tag, kind);
       chip.append(remove);
       group.append(chip);
@@ -717,7 +717,7 @@ function selectFile(f, load = true, updateUrl = true) {
   $('runOcrAll').hidden = !isPdf;
   $('documentTitle').textContent = f.title || f.name;
   $('documentMeta').textContent = [f.date, (f.category || f.classification || '').replace(/-/g, ' '), f.pdf_author, f.type?.toUpperCase(), f.is_duplicate ? 'Duplicate content' : ''].filter(Boolean).join(' · ');
-  setTip($('documentMeta'), t('fileMetaTip', { name: f.name }));
+  setTip($('documentMeta'), uiText('fileMetaTip', { name: f.name }));
   const ruleBadge = $('ruleMatchBadge');
   if (f.rule_name) {
     ruleBadge.hidden = false;
@@ -737,7 +737,7 @@ function selectFile(f, load = true, updateUrl = true) {
   $('yearInput').innerHTML = ys.map(y => '<option value="' + y + '">' + y + '</option>').join('');
   $('yearInput').value = f.year;
   $('yearInput').disabled = !!f.is_duplicate;
-  setTip($('yearInput'), f.is_duplicate ? t('duplicateYearTip') : '');
+  setTip($('yearInput'), f.is_duplicate ? uiText('duplicateYearTip') : '');
   const categories = [...new Set([...availableCategories, f.category].filter(Boolean))];
   $('categoryInput').replaceChildren(new Option('None', ''), ...categories.map(c => new Option(c, c)));
   $('categoryInput').value = f.category || '';
@@ -940,7 +940,7 @@ async function loadMetadata(id) {
 async function runOcr(allPages = false) {
   if (!state.selected) return;
   const r = await fetch('/api/file/' + encodeURIComponent(state.selected.id) + '/ocr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ all_pages: allPages }) });
-  $('editorStatus').textContent = r.ok ? t(allPages ? 'ocrStartedAll' : 'ocrStarted') : t('ocrStartFailed');
+  $('editorStatus').textContent = r.ok ? uiText(allPages ? 'ocrStartedAll' : 'ocrStarted') : uiText('ocrStartFailed');
   if (r.ok) setTimeout(() => { refresh(); loadMetadata(state.selected.id) }, 1000);
 }
 
@@ -976,7 +976,7 @@ function renderDuplicatesGrid(list) {
     const remove = document.createElement('button');
     remove.className = 'dupe-remove';
     remove.textContent = '🗑';
-    setTip(remove, t('removeThisDocument'));
+    setTip(remove, uiText('removeThisDocument'));
     remove.setAttribute('aria-label', 'Remove this document');
     remove.onclick = () => removeDuplicate(f.id, list);
     const frame = document.createElement('iframe');
@@ -1040,25 +1040,28 @@ async function removeSelectedDocument() {
 
 async function refreshStatus() {
   try {
-    const s = await (await fetch('/api/status')).json(), p = s.pipeline;
+    // A hung or failing request must end in "Status unavailable", never leave "Loading status…" on screen.
+    const response = await fetch('/api/status', { signal: AbortSignal.timeout(6000) });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const s = await response.json(), p = s.pipeline;
     documentCount = s.document_count || 0;
     // The footer names the active classifier; Ollama is listed separately and only for what it is used for (search embeddings, or the local classifier when selected).
     const backend = s.classify_backend || 'claude', c = s.claude || {};
-    const ollamaRole = backend === 'ollama' ? t('ollamaRoleLocalLlm') : s.embeddings_enabled ? t('ollamaRoleSearch') : '';
+    const ollamaRole = backend === 'ollama' ? uiText('ollamaRoleLocalLlm') : s.embeddings_enabled ? uiText('ollamaRoleSearch') : '';
     $('ollamaItem').hidden = !ollamaRole;
     $('ollamaDot').className = 'dot ' + (s.ollama_connected ? 'ok' : 'warn');
-    $('ollamaStatus').textContent = t('ollamaItem', { role: ollamaRole, state: s.ollama_connected ? t('ollamaConnected') : s.error || t('ollamaUnavailable') });
-    if (backend === 'ollama') { $('modelStatus').textContent = t('backendLocalLlm', { label: s.classify_backend_label || 'Local LLM (Ollama)', model: s.model || '' }); setTip($('modelStatus'), t('backendLocalTip')); }
-    else if (backend === 'heuristic') { $('modelStatus').textContent = s.classify_backend_label || 'Heuristics only'; setTip($('modelStatus'), t('backendHeuristicTip')); }
+    $('ollamaStatus').textContent = uiText('ollamaItem', { role: ollamaRole, state: s.ollama_connected ? uiText('ollamaConnected') : s.error || uiText('ollamaUnavailable') });
+    if (backend === 'ollama') { $('modelStatus').textContent = uiText('backendLocalLlm', { label: s.classify_backend_label || 'Local LLM (Ollama)', model: s.model || '' }); setTip($('modelStatus'), uiText('backendLocalTip')); }
+    else if (backend === 'heuristic') { $('modelStatus').textContent = s.classify_backend_label || 'Heuristics only'; setTip($('modelStatus'), uiText('backendHeuristicTip')); }
     else {
     $('modelStatus').textContent = c.model ? 'Claude ' + c.model + ' · ' + (c.automatic_allowed ? 'auto on' : c.budget_exhausted ? 'budget used up today' : 'auto from ' + c.night_start) + ' · ' + Number(c.spent_eur).toFixed(2) + '/' + Number(c.daily_budget_eur).toFixed(2) + ' EUR (est.)' : (s.classify_backend_label || 'Claude Haiku');
-    setTip($('modelStatus'), c.model ? t('claudeTip', { start: c.night_start, end: c.night_end }) : ''); }
+    setTip($('modelStatus'), c.model ? uiText('claudeTip', { start: c.night_start, end: c.night_end }) : ''); }
     const rescan = s.rescan || {};
     const rescanActive = ['queued', 'running'].includes(rescan.state);
     const rescanProgress = rescanActive ? ' · re-scanning ' + rescan.current + '/' + rescan.total : '';
     const pauseState = p.paused ? (p.processing || rescan.processing ? ' · finishing current file' : ' · paused') : '';
     $('pipelineCount').textContent = 'Pipeline · ' + p.waiting_count + ' waiting' + pauseState + (!p.paused && p.processing ? ' · processing ' + p.processing : '') + rescanProgress;
-    $('pausePipeline').textContent = t(p.paused ? 'resumePipeline' : 'pausePipeline');
+    $('pausePipelineLabel').textContent = uiText(p.paused ? 'resumePipeline' : 'pausePipeline');
     $('stopScan').hidden = !rescanActive;
     $('ocrStatus').textContent = 'OCR ' + s.ocr_language + ': ' + (s.ocr_available ? 'available' : 'missing');
     const entries = p.waiting.map(x => '<li>' + x.name + ' · ' + Math.ceil(x.size / 1024) + ' KB · ' + x.state + '</li>');
@@ -1071,7 +1074,8 @@ async function refreshStatus() {
     const unsupported = p.unsupported || [];
     $('pipelineError').textContent = rescan.error || p.last_error || (unsupported.length ? 'Unsupported files left in the incoming folder: ' + unsupported.slice(0, 5).join(', ') + (unsupported.length > 5 ? ' …' : '') : '');
   } catch {
-    $('ollamaItem').hidden = false; $('ollamaStatus').textContent = t('statusUnavailable');
+    $('ollamaItem').hidden = false; $('ollamaDot').className = 'dot warn'; $('ollamaStatus').textContent = uiText('statusUnavailable');
+    $('modelStatus').textContent = ''; $('pipelineCount').textContent = 'Pipeline';
   }
 }
 
@@ -1410,8 +1414,15 @@ async function saveSettings(event) {
 // First run: nudge the user to set up storage folders before they start scanning documents.
 async function checkFirstRunSetup() {
   if ($('settingsDialog').open) return;
-  const s = await (await fetch('/api/settings')).json();
-  if (!s.general_configured) { await openSettings(true); showSettingsTab('general') }
+  try {
+    const r = await fetch('/api/settings', { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const s = await r.json();
+    if (!s.general_configured) { await openSettings(true); showSettingsTab('general') }
+  } catch {
+    // Fail soft: the first-run check must never block the status or the document list.
+    if (!checkFirstRunSetup.warned) { checkFirstRunSetup.warned = true; showToast(uiText('setupStatusUnavailable')) }
+  }
 }
 
 // Canonical tags: shows every rename/merge as "original -> target" so the user can undo one if needed.
@@ -1437,7 +1448,7 @@ function renderTagAliases() {
     const remove = document.createElement('button');
     remove.className = 'tag-alias-remove';
     remove.textContent = '×';
-    setTip(remove, t('tagUndoRename'));
+    setTip(remove, uiText('tagUndoRename'));
     remove.setAttribute('aria-label', 'Undo renaming ' + from + ' to ' + to);
     remove.onclick = () => removeTagAlias(from);
     row.append(fromEl, arrow, toEl, remove);
@@ -1457,7 +1468,7 @@ async function removeTagAlias(tag) {
 function togglePipeline() {
   const open = $('pipeline').classList.toggle('open'), b = $('pipelineToggle');
   root.classList.toggle('pipeline-open', open);
-  setTip(b, t(open ? 'pipelineCollapse' : 'pipelineExpand'));
+  setTip(b, uiText(open ? 'pipelineCollapse' : 'pipelineExpand'));
   b.setAttribute('aria-label', open ? 'Collapse pipeline' : 'Expand pipeline');
 }
 
@@ -1528,7 +1539,7 @@ $('closeDuplicatesButton').onclick = () => closeDuplicates(true);
 $('pipelineToggle').onclick = togglePipeline;
 $('scanNow').onclick = async () => {
   const ids = [...multi], n = ids.length || documentCount;
-  if (!confirm(t(ids.length ? 'confirmRescanSelected' : 'confirmRescanAll', { n }))) return;
+  if (!confirm(uiText(ids.length ? 'confirmRescanSelected' : 'confirmRescanAll', { n }))) return;
   const button = $('scanNow');
   button.disabled = true;
   // Selected ids are sent so only those are re-scanned; without ids the server re-scans the whole archive.

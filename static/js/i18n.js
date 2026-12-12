@@ -1,6 +1,7 @@
 // All UI strings that JavaScript builds at runtime live here (the UI is English only; document content such as titles,
 // categories and tags stays in its original language). Static labels and tooltips are in templates/index.html.
 // A value is a string or a function of the parameters; use t('key', params).
+(function () {
 const UI = {
   // List and drag and drop
   dupeBadgeTip: ({ total, dupes }) => `${total} copies of this document (${dupes} ${dupes > 1 ? 'duplicates' : 'duplicate'}). Click to compare them.`,
@@ -27,6 +28,7 @@ const UI = {
   ollamaConnected: 'connected',
   ollamaUnavailable: 'unavailable',
   statusUnavailable: 'Status unavailable',
+  setupStatusUnavailable: 'Setup status unavailable',
   backendLocalLlm: ({ label, model }) => `${label} ${model} · not counted in the Claude budget`,
   backendLocalTip: 'Classification with the local model. It is not counted in the Claude budget.',
   backendHeuristicTip: 'Classification without Claude, using heuristics only.',
@@ -58,4 +60,5 @@ const UI = {
   rcCouldNotStart: 'Could not be started.',
   rcUnknown: 'unknown',
 };
-const t = (key, params = {}) => { const v = UI[key]; return typeof v === 'function' ? v(params) : v; };
+window.uiText = (key, params = {}) => { const v = UI[key]; return typeof v === 'function' ? v(params) : v; };
+})();

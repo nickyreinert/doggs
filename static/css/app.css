@@ -104,7 +104,15 @@ input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 0; pa
 .button.ghost:hover { background: var(--surface-3); color: var(--text); }
 .button.small { min-height: 26px; padding: 0 9px; font-size: 12px; }
 .button.danger-soft { border-color: transparent; background: var(--danger-soft); color: var(--danger); }
-.button:disabled, .action:disabled { opacity: .55; cursor: wait; }
+.button:disabled, .action:disabled { opacity: .55; cursor: not-allowed; }
+.button:focus-visible, .action:focus-visible, .icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.button:active:not(:disabled), .action:active:not(:disabled) { filter: brightness(.96); }
+.button.footer-button[hidden] { display: none; }
+.footer-button { min-height: 32px; padding: 0 12px; font-size: 12.5px; }
+.footer-button svg { width: 14px; height: 14px; }
+.topbar .icon-button { border-color: var(--border-strong); background: var(--surface); }
+.topbar .icon-button:hover { background: var(--surface-2); color: var(--text); }
+.topbar .icon-button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
 .icon-button {
   display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
   border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-2);
@@ -395,15 +403,19 @@ input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 0; pa
 
 /* Status bar + pipeline drawer */
 .statusbar { flex: none; border-top: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: 12px; }
-.footer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; min-height: 34px; padding: 2px 8px 2px 14px; }
+.footer-bar { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 44px; padding: 6px 10px 6px 14px; }
+.footer-status { display: flex; flex: 1 1 0; align-items: center; gap: 4px 16px; min-width: 0; overflow: hidden; }
+.footer-status > * { flex: 0 1 auto; min-width: 0; }
 .status-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .status-pipeline { overflow: hidden; padding: 2px 6px; border: 0; border-radius: 4px; background: none; color: var(--text-2); font-size: 12px; text-overflow: ellipsis; cursor: pointer; }
 .status-pipeline:hover { background: var(--surface-2); color: var(--text); }
 .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--text-3); }
 .dot.ok { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent); }
 .dot.warn { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent); }
-.footer-actions { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
-.footer-actions svg { width: 14px; height: 14px; }
+.footer-actions { display: flex; flex: none; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.footer-actions svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.footer-actions .icon-button { border-color: var(--border-strong); background: var(--surface); }
+.footer-actions .icon-button:hover { background: var(--surface-2); }
 #scanNow, #scanNow span { white-space: nowrap; }
 #pipelineToggle svg { transition: transform .15s; }
 .pipeline-open #pipelineToggle svg { transform: rotate(180deg); }
@@ -537,7 +549,9 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
   .settings-pane { padding: 16px; }
   .setting-grid, .setting-grid.two, .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .footer-bar { gap: 8px; }
-  .footer-bar #modelStatus, .footer-bar #ollamaStatus, #scanNow span, #stopScan span { display: none; }
+  .footer-bar #ollamaStatus { display: none; }
+  .footer-actions .footer-button span { display: none; }
+  .footer-actions .footer-button { width: 32px; padding: 0; }
 }
 
 /* Re-classification dialog */
@@ -575,10 +589,8 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
 .view-switch button[aria-pressed="true"] { background: var(--surface); color: var(--accent-text); box-shadow: var(--shadow-sm); }
 .view-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .status-item[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.footer-bar .footer-claude { display: flex; flex: 1 1 240px; align-items: center; gap: 8px; min-width: 0; }
-/* Footer text never overlaps its buttons: text items shrink and truncate with an ellipsis, buttons keep their size. */
-.footer-bar .footer-claude .button { flex: none; }
-.footer-bar #ollamaItem { flex: 0 1 auto; max-width: 30%; }
+/* Footer: status text on the left shrinks and truncates; action buttons on the right keep their size, so nothing overlaps. */
+.footer-bar #ollamaItem { flex: 0 1 auto; max-width: 40%; }
 .footer-bar #ollamaStatus, .footer-bar #modelStatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .footer-bar #modelStatus { display: block; flex: 0 1 auto; }
 .footer-bar .status-pipeline { flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: nowrap; }
