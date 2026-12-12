@@ -236,20 +236,97 @@ class BrowsingTests(unittest.TestCase):
         switch = html[html.index('class="view-switch"'):]
         switch = switch[:switch.index("</div>")]
         self.assertEqual(re.findall(r'data-view="(\w+)"[^>]*>(\w+)</button>', switch), [("icons", "Icons"), ("list", "List"), ("columns", "Columns")])
-        for old in ("Compact", "Kompakt", "Spalten", "viewCompact", "view-compact"):
+        for old in ("Kompakt", "Spalten", "viewCompact", "view-compact"):
             self.assertNotIn(old, html)
         js = self.client.get("/static/js/app.js").get_data(as_text=True)
         css = self.client.get("/static/css/app.css").get_data(as_text=True)
         self.assertIn("['icons', 'list', 'columns']", js); self.assertIn("VIEW_KEY = 'doggs-view'", js); self.assertNotIn("view-compact", js + css)
         self.assertIn("'view-' +", html)  # restored before first paint from localStorage doggs-view
-        self.assertRegex(css, r"\.view-list \.file,\s*\.view-columns \.file \{[^}]*height: 26px")
+        self.assertRegex(css, r"\.view-list \.file,\s*\.view-columns \.file \{[^}]*height: var\(--d-row-h\)")
         self.assertRegex(css, r"\.view-columns \.year-items \{[^}]*grid-template-columns: repeat\(auto-fill")
-        self.assertNotRegex(css, r"\.view-icons")  # Icons is the unmodified card grid (168px thumbnails)
-        self.assertIn("minmax(168px, 1fr)", css)
+        self.assertNotRegex(css, r"\.view-icons")  # Icons is the base card grid, sized by the density variables
+        self.assertIn("minmax(var(--d-card-min), 1fr)", css)
+
+    def test_density_switch_markup_variables_and_persistence(self):
+        import re
+        html = self.client.get("/").get_data(as_text=True)
+        header = html[html.index('<header class="topbar"'):html.index("</header>")]
+        self.assertIn('class="view-switch"', header)  # both switches live in the header
+        switch = header[header.index('id="densitySwitch"'):]
+        switch = switch[:switch.index("</div>")]
+        self.assertEqual(re.findall(r'data-density="(\w+)"[^>]*>(\w+)</button>', switch), [("compact", "Compact"), ("normal", "Normal"), ("comfortable", "Comfortable")])
+        self.assertIn('aria-label="Display density"', switch)
+        self.assertIn("localStorage.getItem('doggs-density')", html)  # restored before first paint, default compact
+        self.assertIn("'density-' +", html)
+        js = self.client.get("/static/js/app.js").get_data(as_text=True)
+        css = self.client.get("/static/css/app.css").get_data(as_text=True)
+        self.assertIn("DENSITY_KEY = 'doggs-density'", js); self.assertIn("applyDensity(store.get(DENSITY_KEY))", js)
+        for variable in ("--d-fs", "--d-row-h", "--d-card-min", "--d-col-min", "--d-gap", "--d-pad"):
+            self.assertIn(variable + ":", css)
+        self.assertIn("html.density-normal {", css); self.assertIn("html.density-comfortable {", css)
+        self.assertRegex(css, r"--d-fs: 1[2-9]px")  # body text never below 12px
+        self.assertIn("--d-card-min: 118px", css)  # >= 8 cards per row on 1440px
+        self.assertIn("font: var(--d-fs)/1.4", css)
+
+    def test_extraction_mark_and_filter_markup(self):
+        html = self.client.get("/").get_data(as_text=True)
+        sidebar = html[html.index('id="sidebar"'):html.index('class="sidebar-scrim"')]
+        for text in ('id="extractionFilter"', 'data-extraction="new"', 'data-extraction="old"', "Extraction"):
+            self.assertIn(text, sidebar)
+        self.assertIn('id="extractionStatus"', html[html.index('<footer class="statusbar">'):])
+        js = self.client.get("/static/js/app.js").get_data(as_text=True)
+        css = self.client.get("/static/css/app.css").get_data(as_text=True)
+        self.assertIn("p.set('extraction', state.extraction)", js)
+        self.assertIn("' new / ' + c.old + ' old'", js)
+        self.assertIn("f.extraction_status === 'new'", js); self.assertIn("f.extracted_at", js)
+        for selector in (".ext-mark.new", ".ext-mark.old", ".view-columns .file > .ext-mark .ext-label"):
+            self.assertIn(selector, css)
+
+    def test_extraction_columns_default_old_and_old_csv_loads(self):
+        self.assertEqual(self.doggs.FIELDNAMES[-2:], ["extraction_method", "extracted_at"])
+        legacy = [name for name in self.doggs.FIELDNAMES if name not in ("extraction_method", "extracted_at")]
+        with self.doggs.CSV_PATH.open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.DictWriter(stream, fieldnames=legacy); writer.writeheader()
+            writer.writerow({**dict.fromkeys(legacy, ""), "id": "old1", "stored_path": "2025/x.pdf", "location": "archive", "year": "2025"})
+        row = self.doggs.read_rows()[0]
+        self.assertEqual((row["extraction_method"], row["extracted_at"]), ("", ""))
+        data = self.client.get("/api/index").json
+        self.assertEqual(data["files"][0]["extraction_status"], "old")
+        self.assertEqual(data["extraction_counts"]["old"], 1)
+
+    def test_extraction_filter_and_counts(self):
+        method = self.doggs.current_extraction_method()
+        self.doggs.write_rows([
+            self.row("n1", extraction_method=method, extracted_at="2026-12-12T10:00:00+01:00"),
+            self.row("n2", extraction_method=method, extracted_at="2026-12-12T10:01:00+01:00", year="2024"),
+            self.row("o1", extraction_method="heuristic", extracted_at="2026-01-01T10:00:00+01:00"),
+            self.row("o2"),
+        ])
+        ids = lambda query: {row["id"] for row in self.client.get("/api/index" + query).json["files"]}
+        self.assertEqual(ids(""), {"n1", "n2", "o1", "o2"})
+        self.assertEqual(ids("?extraction=new"), {"n1", "n2"})
+        self.assertEqual(ids("?extraction=old"), {"o1", "o2"})
+        self.assertEqual(ids("?extraction=bogus"), {"n1", "n2", "o1", "o2"})
+        self.assertEqual(ids("?extraction=new&years=2025"), {"n1"})
+        everything = self.client.get("/api/index").json
+        self.assertEqual({key: everything["extraction_counts"][key] for key in ("new", "old")}, {"new": 2, "old": 2})
+        # The counts describe the selection (other filters) and stay put when the extraction filter is on.
+        self.assertEqual(self.client.get("/api/index?extraction=old&years=2025").json["extraction_counts"]["new"], 1)
+        self.assertEqual({row["id"]: row["extraction_status"] for row in everything["files"]}, {"n1": "new", "n2": "new", "o1": "old", "o2": "old"})
+        with patch.object(self.doggs, "CLASSIFY_BACKEND", "heuristic"):  # method changed: Claude rows become old, heuristic rows new
+            self.assertEqual(ids("?extraction=new"), {"o1"})
+
+    def test_mark_extraction_sets_method_and_timezone_timestamp(self):
+        from datetime import datetime
+        row = self.doggs.mark_extraction({}, "heuristic")
+        self.assertEqual(row["extraction_method"], "heuristic")
+        self.assertIsNotNone(datetime.fromisoformat(row["extracted_at"]).tzinfo)
+        with patch.object(self.doggs, "CLASSIFY_BACKEND", "ollama"): self.assertEqual(self.doggs.mark_extraction({})["extraction_method"], "ollama")
+        with patch.object(self.doggs, "CLASSIFY_BACKEND", "claude"): self.assertEqual(self.doggs.current_extraction_method(), self.doggs.llm_claude.settings_from_env()["model"])
 
     def test_footer_is_compact_and_labels_are_short(self):
         css = self.client.get("/static/css/app.css").get_data(as_text=True)
-        self.assertRegex(css, r"\.footer-bar \{[^}]*height: 36px")
+        self.assertRegex(css, r"\.footer-bar \{[^}]*height: 32px")
         self.assertIn(".status-item[hidden] { display: none; }", css)  # display:inline-flex would otherwise defeat the hidden attribute
         i18n = self.client.get("/static/js/i18n.js").get_data(as_text=True)
         for text in ("claudeShort: ({ model, spent, budget }) => `${model} ${spent}/${budget} €`", "pausePipeline: 'Pause'", "rescanLabelAll: 'Re-scan all'"):

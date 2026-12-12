@@ -116,7 +116,7 @@ BROWSER_VIEWABLE = {".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", "
 THUMBNAIL_FORMATS = {".pdf", ".xps", ".oxps", *IMAGE_FORMATS, *IWORK_FORMATS, *OFFICE_FORMATS}
 LLM_SOURCE_LINES = int(os.getenv("LLM_SOURCE_LINES", "80"))
 DEFAULT_CATEGORIES = ["financial-document", "invoice", "incoming", "outgoing", "banking", "tax-office", "insurance", "contract", "personal", "misc"]
-FIELDNAMES = ["id", "file_hash", "original_name", "stored_path", "location", "date", "year", "slug", "classification", "category", "category_source", "rule_name", "rule_reason", "summary", "tokens", "removed_tags", "tags", "ocr_text", "is_duplicate", "duplicate_of", "pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer", "source", "created_at", "display_title", "llm_status"]
+FIELDNAMES = ["id", "file_hash", "original_name", "stored_path", "location", "date", "year", "slug", "classification", "category", "category_source", "rule_name", "rule_reason", "summary", "tokens", "removed_tags", "tags", "ocr_text", "is_duplicate", "duplicate_of", "pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer", "source", "created_at", "display_title", "llm_status", "extraction_method", "extracted_at"]
 STOP_TAGS = {"the", "and", "for", "doc", "document", "pdf", "misc", "unknown", "fpdf", "pdflib", "printer", "linux", "php", "kunde", "page", "pages", "creator", "producer"}
 PROMPT_STOP_WORDS = STOP_TAGS | {"a", "an", "are", "as", "at", "be", "by", "from", "in", "is", "it", "of", "on", "or", "that", "this", "to", "with", "der", "die", "das", "den", "dem", "des", "ein", "eine", "einer", "einem", "einen", "und", "oder", "ist", "im", "in", "am", "an", "auf", "von", "für", "mit", "zu", "bei", "als", "auch", "nicht", "wie", "dass"}
 CLASSIFICATION_RULES = [("invoice", ["invoice", "rechnung", "billing", "amount due", "zahlung"]), ("bank", ["bank statement", "kontoauszug", "iban", "balance", "transaction"]), ("insurance", ["insurance", "versicherung", "policy", "claim", "premium"]), ("contract", ["contract", "agreement", "vertrag", "terms"]), ("tax", ["tax", "steuer", "finanzamt", "vat"]), ("medical", ["medical", "arzt", "doctor", "patient"]), ("utility", ["electricity", "gas", "water", "internet", "phone"]), ("salary", ["salary", "payroll", "gehalt", "lohn"]), ("official", ["authority", "bescheid", "government", "court"]), ("receipt", ["receipt", "quittung", "purchase"])]
@@ -804,8 +804,23 @@ def update_generated_filename(row):
         shutil.move(str(current_path), destination)
     row["stored_path"] = destination.relative_to(ARCHIVE_DIR).as_posix()
 
-def replace_extracted_result_and_filename(row, heuristic, extracted, text, filename, keep_existing=False):
+def current_extraction_method():
+    """Marker of the method the configured backend uses now: the Claude model, "ollama" or "heuristic"."""
+    if CLASSIFY_BACKEND == "claude": return llm_claude.settings_from_env()["model"]
+    return "ollama" if CLASSIFY_BACKEND == "ollama" else "heuristic"
+
+def mark_extraction(row, method=None):
+    """Record how and when a document's metadata was (re-)extracted. Old rows without the marker count as "old"."""
+    row["extraction_method"] = method or current_extraction_method()
+    row["extracted_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    return row
+
+def extraction_is_current(row):
+    return bool(row.get("extraction_method")) and row["extraction_method"] == current_extraction_method()
+
+def replace_extracted_result_and_filename(row, heuristic, extracted, text, filename, keep_existing=False, method=None):
     replace_extracted_result(row, heuristic, extracted, text, filename, keep_existing)
+    mark_extraction(row, method or (current_extraction_method() if extracted else "heuristic"))
     update_generated_filename(row)
     return row
 
@@ -1110,7 +1125,7 @@ def run_bulk_rescan(row_ids):
                 analysis = f"{metadata} {text}".strip()
                 heuristic, extracted = heuristic_extract(analysis, path.name), {}  # Re-Scan runs OCR and heuristics only; Claude runs via "Re-classify selected"
                 def apply_extraction(item):
-                    replace_extracted_result_and_filename(item, heuristic, extracted, analysis, path.name, keep_existing=True)
+                    replace_extracted_result_and_filename(item, heuristic, extracted, analysis, path.name, keep_existing=True, method="heuristic")
                     item["ocr_text"] = text; item["source"] = source
                     status_after_ocr(item, text)
                 if not mutate_row(row_id, apply_extraction): raise ValueError("Document no longer exists in the index.")
@@ -1161,6 +1176,7 @@ def process_file(path, adopt=False):
         rule_name, rule_reason = rule.get("name") or "Unnamed rule", "; ".join(reasons)
     slug = slugify(ai["slug"] if ai.get("controlled") and ai.get("slug") else "-".join(inferred[:3]) or heuristics["slug"] or classification)
     row = {"id": file_hash[:16], "file_hash": file_hash, "original_name": path.name, "location": "archive", "date": final_date.isoformat(), "year": str(final_date.year), "slug": slug, "classification": classification, "category": category, "category_source": category_source, "rule_name": rule_name, "rule_reason": rule_reason, "summary": (ai.get("summary") or heuristics["summary"] or text[:220] if ai.get("controlled") else heuristics["summary"] if heuristics["classification"] == "invoice" else ai.get("summary") or heuristics["summary"] or text[:220]).strip()[:llm_claude.SUMMARY_MAX], "tokens": " ".join(inferred), "removed_tags": "", "tags": "", "is_duplicate": "", "duplicate_of": "", **pdf_metadata, "ocr_text": ocr_part, "llm_status": llm_status, "source": source, "created_at": datetime.now(UTC).isoformat(timespec="seconds")}
+    mark_extraction(row, current_extraction_method() if ai else "heuristic")
     # Extraction can take a while; re-read the index under the lock so edits made meanwhile are kept.
     with CSV_LOCK:
         rows = read_rows(); original = find_original(rows, file_hash)
@@ -1560,7 +1576,7 @@ def serialize_row(row, duplicate_counts=None, settings=None, include_text=True):
     if f".{document_type}" in OFFICE_FORMATS: thumb_url += f"&render={OFFICE_PREVIEWS.generation}"
     preview_url = f"/file?id={row_id}" if f".{document_type}" in BROWSER_VIEWABLE else f"/preview?id={row_id}"
     data = row if include_text else {key: value for key, value in row.items() if key != "ocr_text"}
-    return {**data, "title": document_title(row), "name": Path(row.get("stored_path", "")).name, "type": document_type, "document_tags": document_tags(row, settings), "url": f"/file?id={row_id}", "preview_url": preview_url, "thumb_url": thumb_url, "duplicate_count": duplicate_count, "full_scan": FULL_SCAN_STATE.get(row.get("id"), {}), "ocr_scan": OCR_SCAN_STATE.get(row.get("id"), {}), "normal_scan": NORMAL_SCAN_STATE.get(row.get("id"), {})}
+    return {**data, "title": document_title(row), "name": Path(row.get("stored_path", "")).name, "type": document_type, "document_tags": document_tags(row, settings), "url": f"/file?id={row_id}", "preview_url": preview_url, "thumb_url": thumb_url, "duplicate_count": duplicate_count, "full_scan": FULL_SCAN_STATE.get(row.get("id"), {}), "ocr_scan": OCR_SCAN_STATE.get(row.get("id"), {}), "normal_scan": NORMAL_SCAN_STATE.get(row.get("id"), {}), "extraction_status": "new" if extraction_is_current(row) else "old"}
 
 def demo_document_rows():
     """Return screenshot-friendly sample records without writing to the real archive."""
@@ -1638,6 +1654,7 @@ def api_index():
     categories = set(filter(None, request.args.get("categories", "").split(",")))
     types = set(filter(None, request.args.get("types", "").lower().split(",")))
     duplicates = request.args.get("duplicates") == "1"
+    extraction = request.args.get("extraction", "").lower()  # "new" / "old": filter by extraction marker; anything else = all
     missing_ocr = request.args.get("missing_ocr") == "1"  # only documents without stored OCR text
     demo = request.args.get("demo") == "true"
     rows = demo_document_rows() if demo else read_rows()
@@ -1666,12 +1683,17 @@ def api_index():
     duplicate_hashes = {value for value, count in Counter(row.get("file_hash") for row in rows if row.get("file_hash")).items() if count > 1}
     files = []
     year_counts, category_counts, type_counts, tag_counts = Counter(), Counter(), Counter(), Counter()
+    extraction_counts = Counter()
     for row in search_rows(rows, query):
         if duplicates and row.get("file_hash") not in duplicate_hashes: continue
         if missing_ocr and (row.get("ocr_text") or "").strip(): continue
         document_type = Path(row.get("stored_path", row.get("original_name", ""))).suffix.lower().removeprefix(".") or "unknown"
         tags = row_tags(row, settings)
         if tokens and not tokens.issubset(tags): continue
+        is_new = extraction_is_current(row)
+        if row.get("location") == "archive" and not row.get("is_duplicate") and (not years or row.get("year") in years) and (not categories or row.get("category") in categories) and (not types or document_type in types):
+            extraction_counts["new" if is_new else "old"] += 1
+        if extraction in ("new", "old") and is_new != (extraction == "new"): continue
         year_matches = not years or row.get("year") in years
         category_matches = not categories or row.get("category") in categories
         type_matches = not types or document_type in types
@@ -1704,6 +1726,7 @@ def api_index():
         "categories": [{"value": value, "count": category_counts[value], "selected": value in categories} for value in category_values],
         "types": [{"value": value, "count": count, "selected": value in types} for value, count in sorted(type_counts.items())],
         "tags": [{"value": value, "count": count, "selected": value in tokens} for value, count in tag_counts.most_common(MAX_TOKEN_FACETS)],
+        "extraction_counts": {"new": extraction_counts["new"], "old": extraction_counts["old"], "method": current_extraction_method()},
         "duplicates_count": len(duplicate_hashes),
         "missing_ocr_count": sum(1 for row in rows if row.get("location") != "duplicates" and not (row.get("ocr_text") or "").strip()),
         "favorite_tags": settings["favorite_tags"],

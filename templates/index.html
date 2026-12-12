@@ -12,6 +12,8 @@
       if (t === 'midnight') t = 'dark';
       if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
       if (localStorage.getItem('doggs-sidebar') === 'closed') document.documentElement.classList.add('sidebar-closed');
+      var d = localStorage.getItem('doggs-density');
+      document.documentElement.classList.add('density-' + (['compact', 'normal', 'comfortable'].indexOf(d) >= 0 ? d : 'compact'));
       document.documentElement.classList.add('view-' + (['icons', 'list', 'columns'].indexOf(localStorage.getItem('doggs-view')) >= 0 ? localStorage.getItem('doggs-view') : 'icons'));
     } catch (e) {}
   </script>
@@ -31,6 +33,11 @@
       <button type="button" id="viewIcons" data-view="icons" aria-pressed="true" data-tip="Icons: large thumbnails in a grid.">Icons</button>
       <button type="button" id="viewList" data-view="list" aria-pressed="false" data-tip="List: one line per document with date and category.">List</button>
       <button type="button" id="viewColumns" data-view="columns" aria-pressed="false" data-tip="Columns: several columns of one-line entries, shows the most documents.">Columns</button>
+    </div>
+    <div class="view-switch density-switch" id="densitySwitch" role="group" aria-label="Display density">
+      <button type="button" id="densityCompact" data-density="compact" aria-pressed="true" data-tip="Compact: the most documents on screen.">Compact</button>
+      <button type="button" id="densityNormal" data-density="normal" aria-pressed="false" data-tip="Normal: balanced spacing.">Normal</button>
+      <button type="button" id="densityComfortable" data-density="comfortable" aria-pressed="false" data-tip="Comfortable: larger rows, cards and text.">Comfortable</button>
     </div>
     <button type="button" class="icon-button" id="previewToggle" data-tip="Show or hide the preview (Ctrl+E)" aria-label="Show or hide the preview" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
     <button type="button" class="icon-button" id="settingsButton" data-tip="Open settings (Ctrl+S)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -53,6 +60,14 @@
     <section class="facet">
       <h4 id="typesLabel">Type</h4>
       <div class="facet-list facet-inline" id="types" role="group" aria-labelledby="typesLabel"></div>
+    </section>
+    <section class="facet">
+      <h4 id="extractionLabel">Extraction</h4>
+      <div class="view-switch extraction-filter" id="extractionFilter" role="group" aria-labelledby="extractionLabel">
+        <button type="button" data-extraction="" aria-pressed="true" data-tip="Show all documents.">All</button>
+        <button type="button" data-extraction="new" aria-pressed="false" data-tip="Only documents extracted with the current backend and method.">New</button>
+        <button type="button" data-extraction="old" aria-pressed="false" data-tip="Only documents extracted with another method, or never marked.">Old</button>
+      </div>
     </section>
     <section class="facet">
       <label class="toggle-row" for="duplicates" data-tip="Shows only documents that exist more than once (same content).">
@@ -170,6 +185,7 @@
   <div class="footer-bar">
     <div class="footer-status" id="footerStatus">
       <span class="status-item" id="ollamaItem" tabindex="0" hidden data-tip="Ollama (shown only while it is used)"><span class="dot" id="ollamaDot"></span><span id="ollamaStatus"></span></span>
+      <span class="status-item" id="extractionStatus" tabindex="0" data-tip="Documents in the current selection extracted with the current method (new) or not (old)."></span>
       <span class="status-item muted" id="modelStatus" tabindex="0"></span>
       <button type="button" class="status-item status-pipeline" id="pipelineSummary" data-tip="Documents waiting in the inbox. Click to expand or collapse the queue (Ctrl+Space)"><span id="pipelineCount">…</span></button>
     </div>

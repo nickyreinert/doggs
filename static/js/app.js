@@ -1,11 +1,11 @@
-const state = { q: '', years: new Set(), categories: new Set(), types: new Set(), tags: new Set(), duplicates: false, missingOcr: false, demo: false, selected: null, requestedDocument: '', preview: false };
+const state = { q: '', years: new Set(), categories: new Set(), types: new Set(), tags: new Set(), duplicates: false, missingOcr: false, extraction: '', demo: false, selected: null, requestedDocument: '', preview: false };
 let files = [], timer, availableYears = [], availableCategories = [], visibleTags = [], favoriteTags = [], recentTags = [], tagAliases = {}, activeSettingsTab = 'storage';
 // Ctrl/Shift-click builds a multi-selection that can be dragged onto a category or tag; `dragging` pauses background refreshes.
 const multi = new Set(), DRAG_TYPE = 'application/x-doggs-documents';
 let anchorId = null, dragging = false, toastTimer;
 const $ = id => document.getElementById(id);
 const root = document.documentElement;
-const THEME_KEY = 'doggs-theme', SIDEBAR_KEY = 'doggs-sidebar', LIST_WIDTH_KEY = 'doggs-list-width', VIEW_KEY = 'doggs-view';
+const THEME_KEY = 'doggs-theme', SIDEBAR_KEY = 'doggs-sidebar', LIST_WIDTH_KEY = 'doggs-list-width', VIEW_KEY = 'doggs-view', DENSITY_KEY = 'doggs-density';
 const store = { get: key => { try { return localStorage.getItem(key) } catch { return null } }, set: (key, value) => { try { localStorage.setItem(key, value) } catch {} } };
 
 // 'auto' follows the OS color scheme; 'light'/'dark' force one. Older theme names fall back to auto (midnight -> dark).
@@ -57,6 +57,7 @@ function syncUrl(push = false) {
   if (state.tags.size) p.set('tags', [...state.tags].join(','));
   if (state.duplicates) p.set('duplicates', '1');
   if (state.missingOcr) p.set('missing_ocr', '1');
+  if (state.extraction) p.set('extraction', state.extraction);
   if (state.demo) p.set('demo', 'true');
   const documentId = state.selected?.id || state.requestedDocument;
   if (documentId) p.set('document', documentId);
@@ -74,6 +75,7 @@ function restoreUrlState() {
   state.tags = new Set((p.get('tags') || '').split(',').filter(Boolean));
   state.duplicates = p.get('duplicates') === '1';
   state.missingOcr = p.get('missing_ocr') === '1';
+  state.extraction = ['new', 'old'].includes(p.get('extraction')) ? p.get('extraction') : '';
   state.demo = p.get('demo') === 'true';
   state.selected = null;
   state.requestedDocument = p.get('document') || '';
@@ -83,6 +85,7 @@ function restoreUrlState() {
   $('query').value = state.q;
   $('duplicates').checked = state.duplicates;
   $('missingOcr').checked = state.missingOcr;
+  applyExtractionFilter();
   $('cleanDuplicatesButton').hidden = !state.duplicates;
   const settings = p.get('settings') === '1';
   activeSettingsTab = settingsTabName(p.get('settings-tab'));
@@ -102,6 +105,7 @@ function browseParams() {
   if (state.tags.size) p.set('tokens', [...state.tags].join(','));
   if (state.duplicates) p.set('duplicates', '1');
   if (state.missingOcr) p.set('missing_ocr', '1');
+  if (state.extraction) p.set('extraction', state.extraction);
   if (state.demo) p.set('demo', 'true');
   p.set('limit', PAGE_SIZE);
   return p;
@@ -153,6 +157,7 @@ async function refresh({ background = false } = {}) {
     renderFacet('types', d.types || [], state.types, 'All', value => value.toUpperCase());
     renderTags(d.tags || []);
     $('duplicateCount').textContent = d.duplicates_count || 0;
+    renderExtractionStatus(d.extraction_counts);
     renderFiles(list);
     if (!sameFilters) $('files').scrollTop = 0;
     if (selectedId && $('duplicatesView').classList.contains('open') && !state.requestedDocument) return;
@@ -380,7 +385,7 @@ let renderedSignature = '';
 function renderFiles(list, append = false) {
   const e = $('files');
   files = append ? [...files, ...list] : list;
-  const signature = JSON.stringify(files.map(f => [f.id, f.name, f.title, f.date, f.year, f.category, f.classification, f.summary, f.document_tags, f.duplicate_count, f.thumb_url]));
+  const signature = JSON.stringify(files.map(f => [f.id, f.name, f.title, f.date, f.year, f.category, f.classification, f.summary, f.document_tags, f.duplicate_count, f.thumb_url, f.extraction_status, f.extraction_method, f.extracted_at]));
   const total = browse.pagination?.total ?? files.length;
   $('resultCount').textContent = total === 1 ? '1 document' : total + ' documents';
   if (!append && signature === renderedSignature && e.childElementCount) { markActiveFile(); return }
@@ -461,6 +466,14 @@ function fileCard(f) {
     tagList.append(more);
   }
   tagList.hidden = !tags.length;
+  const mark = document.createElement('span');
+  const isNew = f.extraction_status === 'new';
+  mark.className = 'ext-mark ' + (isNew ? 'new' : 'old');
+  mark.innerHTML = '<i class="ext-dot" aria-hidden="true"></i><span class="ext-label"></span>';
+  mark.querySelector('.ext-label').textContent = isNew ? 'new' : 'old';
+  mark.setAttribute('aria-label', 'Extraction: ' + (isNew ? 'new' : 'old'));
+  setTip(mark, 'Extraction: ' + (isNew ? 'new' : 'old') + '\nMethod: ' + (f.extraction_method || 'unknown (not marked)') + '\nExtracted at: ' + (f.extracted_at || 'unknown'));
+  b.append(mark);
   if (dupeCount) {
     const badge = document.createElement('span');
     badge.className = 'dupe-badge';
@@ -1525,10 +1538,28 @@ function applyView(view) {
 }
 document.querySelectorAll('.view-switch [data-view]').forEach(b => b.onclick = () => { store.set(VIEW_KEY, b.dataset.view); applyView(b.dataset.view) });
 applyView(store.get(VIEW_KEY));
+function applyDensity(value) {
+  const v = ['compact', 'normal', 'comfortable'].includes(value) ? value : 'compact';
+  ['compact', 'normal', 'comfortable'].forEach(m => root.classList.toggle('density-' + m, v === m));
+  document.querySelectorAll('.density-switch [data-density]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.density === v)));
+}
+document.querySelectorAll('.density-switch [data-density]').forEach(b => b.onclick = () => { store.set(DENSITY_KEY, b.dataset.density); applyDensity(b.dataset.density) });
+applyDensity(store.get(DENSITY_KEY));
+function applyExtractionFilter() {
+  document.querySelectorAll('#extractionFilter [data-extraction]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.extraction === state.extraction)));
+}
+function renderExtractionStatus(c) {
+  const e = $('extractionStatus');
+  if (!c) { e.textContent = ''; return }
+  e.textContent = c.new + ' new / ' + c.old + ' old';
+  setTip(e, 'Extraction in the current selection: ' + c.new + ' extracted with the current method (' + c.method + '), ' + c.old + ' old or not marked.');
+}
+document.querySelectorAll('#extractionFilter [data-extraction]').forEach(b => b.onclick = () => { state.extraction = b.dataset.extraction; applyExtractionFilter(); syncUrl(true); refresh() });
 $('missingOcr').onchange = e => { state.missingOcr = e.target.checked; syncUrl(true); refresh() };
 $('duplicates').onchange = e => { state.duplicates = e.target.checked; $('cleanDuplicatesButton').hidden = !state.duplicates; syncUrl(true); refresh() };
 $('resetFilters').onclick = () => {
-  state.q = ''; state.years = new Set(); state.categories = new Set(); state.types = new Set(); state.tags = new Set(); state.duplicates = false; state.missingOcr = false;
+  state.q = ''; state.years = new Set(); state.categories = new Set(); state.types = new Set(); state.tags = new Set(); state.duplicates = false; state.missingOcr = false; state.extraction = '';
+  applyExtractionFilter();
   $('query').value = ''; $('duplicates').checked = false; $('missingOcr').checked = false; $('tagSearch').value = ''; $('cleanDuplicatesButton').hidden = true;
   syncUrl(true);
   refresh();

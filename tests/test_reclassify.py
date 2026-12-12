@@ -191,6 +191,27 @@ class ReclassifyTests(unittest.TestCase):
         values = [c["value"] for c in self.client.get("/api/index").get_json()["categories"]]
         self.assertIn("unclassified", values)
 
+    # --- extraction marker: every write path that extracts metadata sets extraction_method / extracted_at ---
+    def test_reclassify_one_marks_current_method(self):
+        self.seed(self.row("a"))
+        self.assertEqual("", self.doggs.reclassify_one("a", extractor=lambda text, path=None: self.good()))
+        row = self.doggs.read_rows()[0]
+        self.assertEqual(row["extraction_method"], self.doggs.current_extraction_method())
+        self.assertRegex(row["extracted_at"], r"^\d{4}-\d\d-\d\dT[\d:]+[+-]\d\d:\d\d$")
+
+    def test_failed_reclassify_keeps_old_marker(self):
+        self.seed(self.row("a"))
+        self.doggs.reclassify_one("a", extractor=lambda text, path=None: {})
+        self.assertEqual(self.doggs.read_rows()[0]["extraction_method"], "")
+
+    def test_rescan_marks_heuristic(self):
+        self.seed(self.row("a"))
+        with patch.object(self.doggs, "document_content", return_value=("Rechnung Nr. 5 der Muster GmbH vom 01.02.2025", "text", {}, None)), \
+             patch.object(self.doggs, "ocr_text", return_value="Rechnung Nr. 5 der Muster GmbH vom 01.02.2025"), \
+             patch.object(self.doggs, "extract_pdf_metadata", return_value={}), patch.object(self.doggs.fitz, "open"):
+            self.doggs.run_bulk_rescan(["a"])
+        self.assertEqual(self.doggs.read_rows()[0]["extraction_method"], "heuristic")
+
 
 if __name__ == "__main__":
     unittest.main()

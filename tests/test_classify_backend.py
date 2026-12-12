@@ -71,6 +71,7 @@ class ClassifyBackendTests(unittest.TestCase):
         self.assertEqual(1, self.cli_mock.call_count); self.post.assert_not_called()
         self.assertEqual("Claude summary.", self.row()["summary"]); self.assertEqual(1, self.doggs.claude_status(NIGHT)["calls_today"])
         self.assertTrue((self.root / "usage.jsonl").is_file())
+        self.assertEqual(self.doggs.current_extraction_method(), self.row()["extraction_method"]); self.assertTrue(self.row()["extracted_at"])
 
     def test_ollama_selected_uses_local_llm_without_claude_budget_or_usage_log(self):
         self.backend("ollama"); self.at(DAY)  # no night window for the local model
@@ -78,19 +79,20 @@ class ClassifyBackendTests(unittest.TestCase):
         self.cli_mock.assert_not_called(); self.assertEqual(1, self.post.call_count)
         self.assertIn("/api/chat", self.post.call_args.args[0])
         row = self.row()
-        self.assertEqual(("insurance", "llm", ""), (row["category"], row["category_source"], row["llm_status"])); self.assertEqual("Lokale Zusammenfassung.", row["summary"])
+        self.assertEqual(("insurance", "llm", ""), (row["category"], row["category_source"], row["llm_status"])); self.assertEqual("Lokale Zusammenfassung.", row["summary"]); self.assertEqual("ollama", row["extraction_method"])
         self.assertEqual(0, self.doggs.claude_status(DAY)["calls_today"]); self.assertFalse((self.root / "usage.jsonl").exists()); self.assertFalse((self.root / "budget.json").exists())
 
     def test_ollama_failure_marks_llm_failed(self):
         self.backend("ollama"); self.post.side_effect = self.doggs.requests.RequestException("down")
         self.doggs.process_file(self.pdf())
         self.assertEqual("llm_failed", self.row()["llm_status"]); self.cli_mock.assert_not_called()
+        self.assertEqual("heuristic", self.row()["extraction_method"])  # the backend failed, so the heuristics named the file
 
     def test_heuristic_selected_calls_nothing(self):
         self.backend("heuristic")
         self.doggs.process_file(self.pdf())
         self.cli_mock.assert_not_called(); self.post.assert_not_called()
-        self.assertEqual("", self.row()["llm_status"]); self.assertNotEqual("llm", self.row()["category_source"])
+        self.assertEqual("", self.row()["llm_status"]); self.assertNotEqual("llm", self.row()["category_source"]); self.assertEqual("heuristic", self.row()["extraction_method"])
         self.assertEqual(0, self.doggs.process_llm_queue(NIGHT))
         self.assertEqual("classification is set to heuristics only (Settings)", self.doggs.reclassify_one(self.row()["id"]))
         self.cli_mock.assert_not_called(); self.post.assert_not_called()
