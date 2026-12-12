@@ -36,7 +36,12 @@ const UI = {
   pausePipeline: 'Pause pipeline',
   resumePipeline: 'Resume pipeline',
   // Dialogs
-  confirmRescan: 'Re-read all indexed documents? This runs OCR (first page) and heuristics and corrects generated filenames in the archive. Claude is NOT called.',
+  confirmRescanSelected: ({ n }) => `Re-scan ${n} selected document${n === 1 ? '' : 's'}? This runs OCR (first page) and heuristics only and corrects generated filenames in the archive. Claude is NOT called.`,
+  confirmRescanAll: ({ n }) => `Re-scan all ${n} documents? This runs OCR (first page) and heuristics only and corrects generated filenames in the archive. Claude is NOT called.`,
+  rescanLabelSelected: 'Re-scan selected (no Claude)',
+  rescanLabelAll: 'Re-scan all (no Claude)',
+  rescanTipSelected: ({ n }) => `Re-scans the ${n} selected document${n === 1 ? '' : 's'} only: quick OCR of the first page and heuristics (date, tags, filename). Does NOT call Claude and causes no Claude cost. (Ctrl+R)`,
+  rescanTipAll: 'No documents are selected, so this re-scans the whole archive (all documents): quick OCR of the first page and heuristics (date, tags, filename). Does NOT call Claude and causes no Claude cost. Select documents first to re-scan only those. (Ctrl+R)',
   // Re-classify dialog
   rcAllLabel: ({ total }) => total ? `Select all ${total} documents` : 'No documents found',
   rcSummary: ({ n, cost, model, remaining }) => `${n} documents selected · estimated cost at most ${cost}${model ? ` (model ${model})` : ''}${remaining == null ? '' : ` · remaining budget today about ${remaining} EUR (local estimate; the Claude CLI does not show the real quota)`}`,

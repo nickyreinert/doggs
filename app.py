@@ -2069,7 +2069,7 @@ CLASSIFY_BACKEND_LABELS = {"claude": "Claude Haiku", "ollama": "Local LLM (Ollam
 def live_status_fields():
     """Fields that must never come from the 15 s status cache: the active classifier and what Ollama is used for."""
     return {"claude": claude_status(), "classify_backend": CLASSIFY_BACKEND, "classify_backend_label": CLASSIFY_BACKEND_LABELS.get(CLASSIFY_BACKEND, CLASSIFY_BACKEND),
-            "embeddings_enabled": AI_MODE == "ollama", "ollama_enabled": AI_MODE == "ollama" or CLASSIFY_BACKEND == "ollama"}
+            "document_count": len(read_rows()), "embeddings_enabled": AI_MODE == "ollama", "ollama_enabled": AI_MODE == "ollama" or CLASSIFY_BACKEND == "ollama"}
 
 @app.route("/api/status")
 def api_status():
@@ -2129,6 +2129,13 @@ def api_scan():
 def api_rescan():
     if RESCAN_STATE["state"] in {"queued", "running"}: return jsonify({"started": False, "message": "A re-scan is already in progress."}), 409
     rows = read_rows()
+    payload = request.get_json(silent=True) or {}
+    ids = payload.get("ids")
+    if ids is not None:  # Selected documents only; the whole archive is re-scanned only when no ids are passed.
+        if not isinstance(ids, list) or not ids: return jsonify({"started": False, "message": "No documents selected."}), 400
+        wanted = {str(item) for item in ids}
+        rows = [row for row in rows if row["id"] in wanted]
+        if not rows: return jsonify({"started": False, "message": "None of the selected documents exist."}), 404
     row_ids = [row["id"] for row in rows]
     RESCAN_STATE.update(state="queued", current=0, total=len(row_ids), processing="", queue=[Path(row["stored_path"]).name for row in rows], stop_requested=False, error="")
     STATUS_CACHE["payload"] = None

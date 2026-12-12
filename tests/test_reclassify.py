@@ -48,6 +48,38 @@ class ReclassifyTests(unittest.TestCase):
         return {"controlled": True, "tags": ["invoice", "deutsch", "utilities"], "slug": "muster-rechnung", "summary": "Rechnung der Muster GmbH.", "category": "invoice", **over}
 
     # --- filters and selection -------------------------------------------------------------
+    # --- re-scan scope (no OCR, no CLI: the worker thread is replaced) ------------------------
+    def start_rescan(self, **kwargs):
+        self.doggs.RESCAN_STATE.update(state="idle", stop_requested=False)
+        with patch.object(self.doggs.threading, "Thread") as thread:
+            response = self.client.post("/api/rescan", **kwargs)
+        return response, thread
+
+    def test_rescan_with_ids_only_covers_the_selection(self):
+        self.seed(self.row("a"), self.row("b"), self.row("c"))
+        response, thread = self.start_rescan(json={"ids": ["a", "c", "missing"]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(thread.call_args.kwargs["args"], (["a", "c"],))
+        self.assertEqual(self.doggs.RESCAN_STATE["total"], 2)
+
+    def test_rescan_without_ids_covers_the_whole_archive(self):
+        self.seed(self.row("a"), self.row("b"), self.row("c"))
+        response, thread = self.start_rescan()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(thread.call_args.kwargs["args"], (["a", "b", "c"],))
+        self.assertEqual(self.doggs.RESCAN_STATE["total"], 3)
+
+    def test_rescan_rejects_empty_or_unknown_selection(self):
+        self.seed(self.row("a"))
+        self.assertEqual(self.start_rescan(json={"ids": []})[0].status_code, 400)
+        response, thread = self.start_rescan(json={"ids": ["nope"]})
+        self.assertEqual(response.status_code, 404)
+        thread.assert_not_called()
+
+    def test_status_reports_document_count(self):
+        self.seed(self.row("a"), self.row("b"))
+        self.assertEqual(self.client.get("/api/status").get_json()["document_count"], 2)
+
     def test_parse_years(self):
         self.assertEqual(["2025", "2026"], self.doggs.parse_years("2025, 2026"))
         self.assertEqual(["2025"], self.doggs.parse_years("2025 2025 abc 99"))

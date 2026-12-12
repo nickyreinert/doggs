@@ -217,7 +217,7 @@ class BrowsingTests(unittest.TestCase):
         self.assertNotIn("Save OCR text", html)
         self.assertNotIn("OCR-Text speichern", html)
         self.assertNotIn('id="allPages"', html)
-        for text in ("Missing OCR", 'id="missingOcr"', "Run OCR", "OCR all pages", "Re-read all documents (no Claude)", "Re-classify this document", "Re-classify selected", "Duplicates only", "Stop reading", "Pause pipeline", "js/i18n.js",
+        for text in ("Missing OCR", 'id="missingOcr"', "Run OCR", "OCR all pages", "Re-scan all (no Claude)", "Re-classify this document", "Re-classify selected", "Duplicates only", "Stop reading", "Pause pipeline", "js/i18n.js",
                      'id="viewCompact"', 'id="viewColumns"', "Compact", "Columns", "js/tooltip.js"):
             self.assertIn(text, html)
         # "Re-classify selected" lives in the footer next to the Claude status, not in the top bar.

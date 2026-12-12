@@ -489,6 +489,14 @@ function fileCard(f) {
   return b;
 }
 
+let documentCount = 0;
+// The re-scan button always names its scope: the selection if there is one, otherwise the whole archive.
+function updateRescanButton() {
+  const n = multi.size;
+  $('scanNowLabel').textContent = t(n ? 'rescanLabelSelected' : 'rescanLabelAll');
+  setTip($('scanNow'), t(n ? 'rescanTipSelected' : 'rescanTipAll', { n }));
+}
+
 function markActiveFile() {
   document.querySelectorAll('#files .file').forEach(card => {
     card.classList.toggle('active', card.dataset.fileId === state.selected?.id);
@@ -499,6 +507,7 @@ function markActiveFile() {
   const shown = document.querySelectorAll('#files .file.multi').length, hidden = multi.size - shown;
   $('selectionBar').hidden = multi.size < 2;
   $('selectionCount').textContent = t('selectionCount', { n: multi.size, shown, hidden });
+  updateRescanButton();
 }
 
 function toggleMulti(id) {
@@ -1032,6 +1041,7 @@ async function removeSelectedDocument() {
 async function refreshStatus() {
   try {
     const s = await (await fetch('/api/status')).json(), p = s.pipeline;
+    documentCount = s.document_count || 0;
     // The footer names the active classifier; Ollama is listed separately and only for what it is used for (search embeddings, or the local classifier when selected).
     const backend = s.classify_backend || 'claude', c = s.claude || {};
     const ollamaRole = backend === 'ollama' ? t('ollamaRoleLocalLlm') : s.embeddings_enabled ? t('ollamaRoleSearch') : '';
@@ -1517,10 +1527,12 @@ $('runLlm').onclick = rerunPipeline;
 $('closeDuplicatesButton').onclick = () => closeDuplicates(true);
 $('pipelineToggle').onclick = togglePipeline;
 $('scanNow').onclick = async () => {
-  if (!confirm(t('confirmRescan'))) return;
+  const ids = [...multi], n = ids.length || documentCount;
+  if (!confirm(t(ids.length ? 'confirmRescanSelected' : 'confirmRescanAll', { n }))) return;
   const button = $('scanNow');
   button.disabled = true;
-  const r = await fetch('/api/rescan', { method: 'POST' });
+  // Selected ids are sent so only those are re-scanned; without ids the server re-scans the whole archive.
+  const r = await fetch('/api/rescan', ids.length ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) } : { method: 'POST' });
   button.disabled = false;
   if (!r.ok) { alert('Could not start the re-scan.'); return }
   if (!$('pipeline').classList.contains('open')) togglePipeline();

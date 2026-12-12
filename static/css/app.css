@@ -404,6 +404,7 @@ input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 0; pa
 .dot.warn { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent); }
 .footer-actions { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
 .footer-actions svg { width: 14px; height: 14px; }
+#scanNow, #scanNow span { white-space: nowrap; }
 #pipelineToggle svg { transition: transform .15s; }
 .pipeline-open #pipelineToggle svg { transform: rotate(180deg); }
 .pipeline { display: none; max-height: 220px; overflow: auto; padding: 8px 14px 12px; border-top: 1px solid var(--border); }
