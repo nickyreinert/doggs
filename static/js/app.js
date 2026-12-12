@@ -145,7 +145,7 @@ async function refresh({ background = false } = {}) {
     favoriteTags = d.favorite_tags || [];
     recentTags = d.recent_tags || [];
     renderFacet('years', d.years || [], state.years, 'All years');
-    renderFacet('categories', d.categories || [], state.categories, 'All categories', value => value, (ids, category) => bulkUpdate(ids, { category }, category));
+    renderFacet('categories', d.categories || [], state.categories, 'All categories', value => value === 'unclassified' ? 'unclassified (needs review)' : value, (ids, category) => bulkUpdate(ids, { category }, category));
     renderFacet('types', d.types || [], state.types, 'All', value => value.toUpperCase());
     renderTags(d.tags || []);
     $('duplicateCount').textContent = d.duplicates_count || 0;

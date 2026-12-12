@@ -26,6 +26,7 @@
   </label>
   <span class="result-count" id="resultCount"></span>
   <div class="topbar-actions">
+    <button type="button" class="button small" id="reclassifyButton" title="Re-run the Claude classification for a selection of documents">Neu klassifizieren</button>
     <button type="button" class="icon-button" id="previewToggle" title="Toggle preview (Ctrl+E)" aria-label="Toggle preview" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
     <button type="button" class="icon-button" id="settingsButton" title="Settings (Ctrl+S)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
@@ -382,6 +383,36 @@
   </footer>
 </form>
 </dialog>
+<dialog id="reclassifyDialog" class="reclassify-dialog" aria-labelledby="reclassifyTitle">
+  <div class="reclassify-shell">
+    <header class="settings-header">
+      <h2 id="reclassifyTitle">Neu klassifizieren (Claude)</h2>
+      <button type="button" class="icon-button" id="reclassifyClose" title="Schließen (Esc)" aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </header>
+    <div class="reclassify-body">
+      <p class="meta">Es gelten die Filter der Liste (Suche, Kategorie, Typ, Tags). Das Jahr kann hier frei gesetzt werden, z. B. <code>2025, 2026</code>. Duplikate werden nicht berücksichtigt.</p>
+      <div class="reclassify-filter">
+        <label for="reclassifyYears">Jahr</label>
+        <input id="reclassifyYears" type="text" inputmode="numeric" placeholder="2025, 2026" autocomplete="off">
+        <button type="button" class="button small" data-year-preset="2025">2025</button>
+        <button type="button" class="button small" data-year-preset="2026">2026</button>
+        <button type="button" class="button small" data-year-preset="2025, 2026">2025 + 2026</button>
+      </div>
+      <label class="reclassify-all"><input type="checkbox" id="reclassifyAll"> <span id="reclassifyAllLabel">Alle auswählen</span></label>
+      <ul class="reclassify-list" id="reclassifyList" aria-label="Gefundene Dokumente"></ul>
+      <p class="meta" id="reclassifyMore" hidden></p>
+      <p id="reclassifySummary" class="reclassify-summary" aria-live="polite"></p>
+      <p id="reclassifyConfirmText" class="reclassify-confirm" hidden></p>
+      <p id="reclassifyProgress" class="meta" aria-live="polite"></p>
+    </div>
+    <footer class="modal-actions">
+      <button class="action" type="button" id="reclassifyCancel">Abbrechen</button>
+      <button class="action" type="button" id="reclassifyStop" hidden>Stoppen</button>
+      <button class="action primary" type="button" id="reclassifyRun" disabled>Neu klassifizieren</button>
+    </footer>
+  </div>
+</dialog>
 <script src="{{ url_for('static', filename='js/app.js', v=asset_version('js/app.js')) }}"></script>
+<script src="{{ url_for('static', filename='js/reclassify.js', v=asset_version('js/reclassify.js')) }}"></script>
 </body>
 </html>

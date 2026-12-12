@@ -1,0 +1,164 @@
+"""Selective re-classification: filters, selection, confirmation and failure handling. The Claude CLI is never started."""
+import csv
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+class ReclassifyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.storage = tempfile.TemporaryDirectory(prefix="doggs-tests-")
+        root = Path(cls.storage.name)
+        env = {key: str(root / key.lower()) for key in ("INCOMING_DIR", "ARCHIVE_DIR", "DATA_DIR", "ERROR_DIR", "DUPLICATE_DIR", "TRASH_DIR", "THUMB_DIR")}
+        env.update(CSV_PATH=str(root / "index.csv"), SETTINGS_PATH=str(root / "settings.json"), SEARCH_DB_PATH=str(root / "search.sqlite"), AI_MODE="heuristic")
+        with patch.dict(os.environ, env):
+            import app
+        cls.doggs = app
+
+    @classmethod
+    def tearDownClass(cls): cls.storage.cleanup()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(dir=self.storage.name)
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name); (root / "archive").mkdir()
+        paths = patch.multiple(self.doggs, CSV_PATH=root / "index.csv", SETTINGS_PATH=root / "settings.json", ARCHIVE_DIR=root / "archive")
+        paths.start(); self.addCleanup(paths.stop)
+        cache = patch.dict(self.doggs.INDEX_CACHE, {"signature": None, "rows": (), "loaded_at": 0.0}, clear=True)
+        cache.start(); self.addCleanup(cache.stop)
+        self.archive = root / "archive"
+        self.client = self.doggs.app.test_client()
+        self.doggs.RECLASSIFY_STATE.update(state="idle", current=0, total=0, ok=0, failed=[], stop_requested=False)
+        self.doggs.write_settings({})
+
+    def row(self, row_id, year="2025", name=None, **values):
+        name = name or f"{year}-01-01_{row_id}.pdf"
+        (self.archive / year).mkdir(exist_ok=True); (self.archive / year / name).write_bytes(b"%PDF-1.4 fixture")
+        row = dict.fromkeys(self.doggs.FIELDNAMES, "")
+        row.update(id=row_id, stored_path=f"{year}/{name}", location="archive", year=year, date=f"{year}-01-01", category="misc",
+                   category_source="fast", tokens="old-tag", summary="old summary", slug="old", ocr_text="Rechnung der Muster GmbH Nr. 12 " * 3)
+        row.update(values); return row
+
+    def seed(self, *rows): self.doggs.write_rows(list(rows))
+
+    def good(self, **over):
+        return {"controlled": True, "tags": ["invoice", "deutsch", "utilities"], "slug": "muster-rechnung", "summary": "Rechnung der Muster GmbH.", "category": "invoice", **over}
+
+    # --- filters and selection -------------------------------------------------------------
+    def test_parse_years(self):
+        self.assertEqual(["2025", "2026"], self.doggs.parse_years("2025, 2026"))
+        self.assertEqual(["2025"], self.doggs.parse_years("2025 2025 abc 99"))
+        self.assertEqual([], self.doggs.parse_years(""))
+
+    def test_year_filter_and_exclusions(self):
+        self.seed(self.row("a", "2025"), self.row("b", "2026"), self.row("c", "2024"),
+                  self.row("d", "2025", name="dup.pdf", is_duplicate="1", duplicate_of="a"), self.row("e", "2025", name="x.pdf", location="duplicates"))
+        settings = self.doggs.read_settings(); rows = self.doggs.read_rows()
+        ids = lambda **kw: [r["id"] for r in self.doggs.reclassify_candidates(rows, settings, **kw)]
+        self.assertEqual(["b", "a"], ids(years=["2025", "2026"]))
+        self.assertEqual(["a"], ids(years=["2025"]))
+        self.assertEqual(["b", "a", "c"], ids())
+        self.assertEqual([], ids(years=["1999"]))
+
+    def test_category_and_text_filters_combine_with_year(self):
+        self.seed(self.row("a", "2025", category="invoice"), self.row("b", "2025", category="banking", summary="Kontoauszug"), self.row("c", "2026", category="invoice"))
+        settings = self.doggs.read_settings(); rows = self.doggs.read_rows()
+        ids = lambda **kw: [r["id"] for r in self.doggs.reclassify_candidates(rows, settings, **kw)]
+        self.assertEqual(["a"], ids(years=["2025"], categories=["invoice"]))
+        self.assertEqual(["b"], ids(query="kontoauszug"))
+
+    def test_resolve_ids_drops_unknown_duplicates_and_repeats(self):
+        self.seed(self.row("a"), self.row("b", name="b.pdf", is_duplicate="1"), self.row("c", name="c.pdf"))
+        self.assertEqual(["c", "a"], self.doggs.resolve_reclassify_ids(self.doggs.read_rows(), ["c", "zzz", "b", "a", "c", "", None]))
+
+    def test_candidates_endpoint_returns_all_ids_and_estimate(self):
+        self.seed(self.row("a", "2025"), self.row("b", "2026"), self.row("c", "2024"))
+        data = self.client.get("/api/reclassify/candidates?years=2025,2026").get_json()
+        self.assertEqual(2, data["total"]); self.assertEqual(["b", "a"], data["ids"]); self.assertEqual(2, data["estimate"]["documents"])
+        self.assertGreater(data["estimate"]["usd"], 0)
+        est = self.client.post("/api/reclassify/estimate", json={"ids": ["a", "nope"]}).get_json()
+        self.assertEqual(1, est["count"])
+
+    # --- confirmation gate -----------------------------------------------------------------
+    def test_start_requires_confirmation_and_matching_count(self):
+        self.seed(self.row("a"), self.row("b", name="b.pdf"))
+        started = []
+        with patch.object(self.doggs.threading, "Thread", side_effect=lambda **kw: started.append(kw) or type("T", (), {"start": lambda self: None})()), \
+             patch.object(self.doggs.shutil, "which", return_value="/usr/bin/claude"):
+            post = lambda **body: self.client.post("/api/reclassify", json=body)
+            self.assertEqual(400, post(ids=["a"]).status_code)
+            self.assertEqual(400, post(ids=["a"], confirm="yes", expected_count=1).status_code)
+            self.assertEqual(400, post(ids=[], confirm=True, expected_count=0).status_code)
+            self.assertEqual(409, post(ids=["a", "b"], confirm=True, expected_count=1).status_code)
+            self.assertEqual([], started)
+            ok = post(ids=["a", "b", "ghost"], confirm=True, expected_count=2)
+            self.assertEqual(200, ok.status_code); self.assertEqual(2, ok.get_json()["count"]); self.assertEqual(1, len(started))
+            self.assertEqual(409, post(ids=["a"], confirm=True, expected_count=1).status_code)  # already running
+
+    def test_missing_cli_is_reported_without_starting(self):
+        self.seed(self.row("a"))
+        with patch.object(self.doggs.shutil, "which", return_value=None):
+            self.assertEqual(503, self.client.post("/api/reclassify", json={"ids": ["a"], "confirm": True, "expected_count": 1}).status_code)
+        self.assertEqual("idle", self.doggs.RECLASSIFY_STATE["state"])
+
+    # --- writing results -------------------------------------------------------------------
+    def test_success_goes_through_pipeline_and_keeps_file(self):
+        self.seed(self.row("a", tokens="old-tag", tags="mine"))
+        self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path: self.good()))
+        row = self.doggs.read_rows()[0]
+        self.assertEqual(("invoice", "llm"), (row["category"], row["category_source"]))
+        self.assertEqual("invoice deutsch utilities", row["tokens"]); self.assertEqual("mine", row["tags"])
+        self.assertTrue(row["stored_path"].endswith("muster-rechnung.pdf"))
+        self.assertTrue((self.archive / row["stored_path"]).is_file())
+        self.assertEqual(1, len(list(self.archive.rglob("*.pdf"))))  # moved, never duplicated or deleted
+
+    def test_failure_keeps_old_results(self):
+        self.seed(self.row("a"))
+        before = self.doggs.read_rows()[0]
+        self.assertTrue(self.doggs.reclassify_one("a", lambda text, path: {}))
+        self.assertEqual(before, self.doggs.read_rows()[0])
+        self.assertTrue((self.archive / before["stored_path"]).is_file())
+
+    def test_run_continues_after_a_failure_and_reports_it(self):
+        self.seed(self.row("a"), self.row("b", name="b.pdf"), self.row("c", name="c.pdf"))
+        def extractor(text, path):
+            if path.name == "b.pdf": return {}
+            if path.name == "c.pdf": raise RuntimeError("boom")
+            return self.good()
+        self.doggs.run_reclassify(["a", "b", "c"], extractor)
+        state = self.doggs.RECLASSIFY_STATE
+        self.assertEqual(("complete", 3, 1), (state["state"], state["current"], state["ok"]))
+        self.assertEqual({"b", "c"}, {f["id"] for f in state["failed"]})
+        by_id = {r["id"]: r for r in self.doggs.read_rows()}
+        self.assertEqual("invoice", by_id["a"]["category"]); self.assertEqual("misc", by_id["b"]["category"]); self.assertEqual("misc", by_id["c"]["category"])
+
+    def test_stop_request_cancels(self):
+        self.seed(self.row("a"))
+        def extractor(text, path): self.doggs.RECLASSIFY_STATE["stop_requested"] = True; return self.good()
+        self.seed(self.row("a"), self.row("b", name="b.pdf"))
+        self.doggs.run_reclassify(["a", "b"], extractor)
+        self.assertEqual("cancelled", self.doggs.RECLASSIFY_STATE["state"]); self.assertEqual(1, self.doggs.RECLASSIFY_STATE["ok"])
+
+    def test_manual_category_survives(self):
+        self.seed(self.row("a", category="persoenlich", category_source="manual"))
+        self.doggs.reclassify_one("a", lambda text, path: self.good())
+        self.assertEqual(("persoenlich", "manual"), tuple(self.doggs.read_rows()[0][k] for k in ("category", "category_source")))
+
+    # --- unclassified state ----------------------------------------------------------------
+    def test_no_catch_all_unclassified_is_flagged(self):
+        self.assertEqual(("unclassified", "unclassified"), self.doggs.choose_category({"controlled": True, "category": ""}, "document", "text"))
+        self.assertEqual(("unclassified", "unclassified"), self.doggs.choose_category({"controlled": True, "category": "sonstiges"}, "document", "text"))
+        self.assertEqual(("karriere", "llm"), self.doggs.choose_category({"controlled": True, "category": "karriere"}, "document", "text"))
+        self.assertEqual(("familie", "llm"), self.doggs.choose_category({"controlled": True, "category": "familie"}, "document", "text"))
+
+    def test_unclassified_appears_in_category_facet(self):
+        self.seed(self.row("a", category="unclassified", category_source="unclassified"))
+        values = [c["value"] for c in self.client.get("/api/index").get_json()["categories"]]
+        self.assertIn("unclassified", values)
+
+
+if __name__ == "__main__":
+    unittest.main()

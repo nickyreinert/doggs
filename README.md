@@ -323,3 +323,19 @@ Runtime content is excluded from Git:
 ```text
 incoming/  archive/  data/  duplicates/  errors/  .env  .venv/
 ```
+
+## Claude classification (optional)
+
+`LLM_BACKEND=claude` classifies with the Claude CLI (Haiku) against the controlled vocabulary in `config/tags.json` (categories, tags, aliases). There is no catch-all category: if the model returns nothing from the list, the document gets the flagged category `unclassified` (shown in the category filter as "unclassified (needs review)") instead of a guess. Place names, addresses and recipient names are never valid tags. Only the top of a document is sent: the upper half of PDF page 1, the top half of the first page of a Word file (header and text up to the first page break), the first slide of a PowerPoint file, and the first two rows plus the header row of a spreadsheet or CSV (`extract_top.py`). Other formats use the extracted text.
+
+### Re-classify a subset ("Neu klassifizieren")
+
+The button in the top bar opens a dialog: set a year (free field, e.g. `2025, 2026`, or the 2025/2026 shortcuts), tick **Alle auswählen** or single documents, and see the count and an upper-bound cost estimate (`CLAUDE_PRICE_IN_PER_MTOK` / `CLAUDE_PRICE_OUT_PER_MTOK`, USD per million tokens, default 1 / 5). Pressing the button once asks for confirmation; the second press starts the run. The search, category, type and tag filters of the list apply too. Results are written by the normal pipeline step; files are never deleted (the archive filename is regenerated from date and slug as in a normal run), manual categories are kept, and a document whose Claude call fails keeps its old metadata and is reported in the dialog. Routes: `GET /api/reclassify/candidates`, `POST /api/reclassify/estimate`, `POST /api/reclassify` (needs `confirm: true` and `expected_count`), `POST /api/reclassify/stop`; progress is `reclassify` in `GET /api/status`.
+
+### Local read-only index MCP (`mcp_index.py`)
+
+Separate from the HTTP MCP endpoint above (which needs the service and `EXTERNAL_API_TOKEN`), `mcp_index.py` is a stdio server that only reads `index.csv` (paths from `CSV_PATH`/`DATA_DIR` and `ARCHIVE_DIR` in the environment or `.env`). Tools: `search_index` (words in summary, filename, tags, category; filters `year` (comma list), `category`, `tag`, `limit`), `get_document_meta` (path, filename, date, category, tags, summary by id) and `list_index_catalog`. It cannot delete, rename or classify. Register it with Claude Code:
+
+```bash
+claude mcp add doggs-index -- /mnt/data/projects/doggs/.venv/bin/python /mnt/data/projects/doggs/mcp_index.py
+```

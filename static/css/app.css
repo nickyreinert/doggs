@@ -534,3 +534,16 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
   .footer-bar { gap: 8px; }
   .footer-bar #modelStatus, .footer-bar #ollamaStatus, #scanNow span, #stopScan span { display: none; }
 }
+
+/* Re-classification dialog */
+.reclassify-dialog { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+.reclassify-dialog[open] { display: flex; }
+.reclassify-shell { display: flex; flex-direction: column; width: 100%; min-height: 0; }
+.reclassify-body { display: flex; flex-direction: column; gap: 10px; padding: 14px 22px; overflow: auto; min-height: 0; }
+.reclassify-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.reclassify-filter input { width: 140px; }
+.reclassify-list { list-style: none; margin: 0; padding: 4px 8px; max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12.5px; }
+.reclassify-list li { padding: 2px 0; }
+.reclassify-summary { margin: 0; font-weight: 600; }
+.reclassify-confirm { margin: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--highlight); color: var(--highlight-text); }
+.facet-item.unclassified { color: var(--danger); font-weight: 600; }
