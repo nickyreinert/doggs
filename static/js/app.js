@@ -423,7 +423,7 @@ function fileCard(f) {
   b.className = 'file' + (state.selected?.id === f.id ? ' active' : '') + (multi.has(f.id) ? ' multi' : '');
   b.setAttribute('aria-pressed', multi.has(f.id) ? 'true' : 'false');
   b.dataset.fileId = f.id;
-  b.innerHTML = '<div class="thumb"><span class="type-label"></span></div><div class="body"><div class="meta"><span class="card-category"></span><span class="card-date"></span></div><div class="title"></div><div class="summary"></div><div class="card-tags"></div></div>';
+  b.innerHTML = '<div class="thumb"><span class="type-label"></span></div><div class="body"><div class="title"></div><div class="meta"><span class="card-category"></span><span class="card-date"></span></div><div class="summary"></div><div class="card-tags"></div></div>';
   b.querySelector('.type-label').textContent = f.type || 'file';
   if (f.thumb_url) {
     const img = document.createElement('img');
@@ -437,11 +437,11 @@ function fileCard(f) {
     b.querySelector('.thumb').prepend(img);
   }
   b.querySelector('.title').textContent = f.title || f.name;
-  setTip(b, uiText('fileTip', { title: f.title || f.name, name: f.name }));
+  setTip(b, uiText('fileTip', { title: f.title || f.name, name: f.name, summary: f.summary && f.summary.trim() !== f.title ? f.summary : '' }));
   const category = b.querySelector('.card-category');
   category.textContent = (f.category || f.classification || '').replace(/-/g, ' ');
   category.hidden = !category.textContent;
-  b.querySelector('.card-date').textContent = f.date || 'No date';
+  b.querySelector('.card-date').textContent = f.date || '–';
   const summary = b.querySelector('.summary');
   summary.textContent = f.summary || '';
   summary.hidden = !f.summary || f.summary.trim() === f.title;
@@ -661,7 +661,7 @@ function clearSelection(updateUrl = true) {
   $('detailsEditor').hidden = true;
   $('editorActions').hidden = true;
   $('documentTitle').textContent = 'Select a document';
-  $('documentMeta').textContent = 'Its details and preview will appear here.';
+  $('documentMeta').textContent = '';
   $('frame').removeAttribute('src');
   closeDuplicates(false);
   if (state.preview) setPreview(false, false);
@@ -1038,6 +1038,14 @@ async function removeSelectedDocument() {
   if (nextId) syncUrl(true);
 }
 
+// Which Ollama role (if any) the footer should show; '' means hide the item completely.
+function ollamaFooterRole(s) {
+  if ((s.classify_backend || 'claude') === 'ollama') return uiText('ollamaRoleLocalLlm');
+  return s.embeddings_enabled ? uiText('ollamaRoleSearch') : '';
+}
+// 'Claude Haiku 4.5' -> 'Haiku'
+function shortModel(name) { return String(name).replace(/^claude[\s-]*/i, '').replace(/[\s-]*\d[\d.\-]*.*$/, '') || String(name); }
+
 async function refreshStatus() {
   try {
     // A hung or failing request must end in "Status unavailable", never leave "Loading status…" on screen.
@@ -1045,22 +1053,27 @@ async function refreshStatus() {
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const s = await response.json(), p = s.pipeline;
     documentCount = s.document_count || 0;
-    // The footer names the active classifier; Ollama is listed separately and only for what it is used for (search embeddings, or the local classifier when selected).
+    // Footer rule: the classifier is always named in #modelStatus. The Ollama item is shown ONLY when Ollama is used for something the owner enabled:
+    // the local classifier (classify_backend 'ollama') or search embeddings (embeddings_enabled). Claude/heuristics with embeddings off: no Ollama item at all.
     const backend = s.classify_backend || 'claude', c = s.claude || {};
-    const ollamaRole = backend === 'ollama' ? uiText('ollamaRoleLocalLlm') : s.embeddings_enabled ? uiText('ollamaRoleSearch') : '';
+    const ollamaRole = ollamaFooterRole(s);
     $('ollamaItem').hidden = !ollamaRole;
-    $('ollamaDot').className = 'dot ' + (s.ollama_connected ? 'ok' : 'warn');
-    $('ollamaStatus').textContent = uiText('ollamaItem', { role: ollamaRole, state: s.ollama_connected ? uiText('ollamaConnected') : s.error || uiText('ollamaUnavailable') });
-    if (backend === 'ollama') { $('modelStatus').textContent = uiText('backendLocalLlm', { label: s.classify_backend_label || 'Local LLM (Ollama)', model: s.model || '' }); setTip($('modelStatus'), uiText('backendLocalTip')); }
-    else if (backend === 'heuristic') { $('modelStatus').textContent = s.classify_backend_label || 'Heuristics only'; setTip($('modelStatus'), uiText('backendHeuristicTip')); }
+    if (ollamaRole) {
+      $('ollamaDot').className = 'dot ' + (s.ollama_connected ? 'ok' : 'warn');
+      $('ollamaStatus').textContent = uiText('ollamaItem', { role: ollamaRole });
+      setTip($('ollamaItem'), uiText('ollamaTip', { role: ollamaRole, state: s.ollama_connected ? uiText('ollamaConnected') : s.error || uiText('ollamaUnavailable') }));
+    }
+    if (backend === 'ollama') { $('modelStatus').textContent = uiText('backendLocalLlm', { model: s.model || '' }); setTip($('modelStatus'), uiText('backendLocalTip', { label: s.classify_backend_label || 'Local LLM (Ollama)', model: s.model || '' })); }
+    else if (backend === 'heuristic') { $('modelStatus').textContent = uiText('backendHeuristic'); setTip($('modelStatus'), uiText('backendHeuristicTip')); }
     else {
-    $('modelStatus').textContent = c.model ? 'Claude ' + c.model + ' · ' + (c.automatic_allowed ? 'auto on' : c.budget_exhausted ? 'budget used up today' : 'auto from ' + c.night_start) + ' · ' + Number(c.spent_eur).toFixed(2) + '/' + Number(c.daily_budget_eur).toFixed(2) + ' EUR (est.)' : (s.classify_backend_label || 'Claude Haiku');
-    setTip($('modelStatus'), c.model ? uiText('claudeTip', { start: c.night_start, end: c.night_end }) : ''); }
+      $('modelStatus').textContent = c.model ? uiText('claudeShort', { model: shortModel(c.model), spent: Number(c.spent_eur).toFixed(2), budget: Number(c.daily_budget_eur).toFixed(2) }) : shortModel(s.classify_backend_label || 'Claude Haiku');
+      setTip($('modelStatus'), c.model ? uiText('claudeTip', { model: c.model, state: c.automatic_allowed ? 'automatic runs are on' : c.budget_exhausted ? 'budget used up today' : 'automatic runs start at ' + c.night_start, start: c.night_start, end: c.night_end, spent: Number(c.spent_eur).toFixed(2), budget: Number(c.daily_budget_eur).toFixed(2) }) : '');
+    }
     const rescan = s.rescan || {};
     const rescanActive = ['queued', 'running'].includes(rescan.state);
-    const rescanProgress = rescanActive ? ' · re-scanning ' + rescan.current + '/' + rescan.total : '';
-    const pauseState = p.paused ? (p.processing || rescan.processing ? ' · finishing current file' : ' · paused') : '';
-    $('pipelineCount').textContent = 'Pipeline · ' + p.waiting_count + ' waiting' + pauseState + (!p.paused && p.processing ? ' · processing ' + p.processing : '') + rescanProgress;
+    const rescanProgress = rescanActive ? ' · re-scan ' + rescan.current + '/' + rescan.total : '';
+    const pauseState = p.paused ? (p.processing || rescan.processing ? ' · finishing' : ' · paused') : '';
+    $('pipelineCount').textContent = p.waiting_count + ' waiting' + pauseState + (!p.paused && p.processing ? ' · ' + p.processing : '') + rescanProgress;
     $('pausePipelineLabel').textContent = uiText(p.paused ? 'resumePipeline' : 'pausePipeline');
     $('stopScan').hidden = !rescanActive;
     $('ocrStatus').textContent = 'OCR ' + s.ocr_language + ': ' + (s.ocr_available ? 'available' : 'missing');
@@ -1070,12 +1083,12 @@ async function refreshStatus() {
       rescanEntries.unshift('<li>' + (p.paused && !rescan.processing ? 'Re-scan paused' : 'Re-scanning ' + (rescan.processing || 'documents')) + ' · ' + rescan.current + '/' + rescan.total + ' · quick OCR and classification</li>');
       entries.unshift(...rescanEntries);
     }
-    $('pipelineList').innerHTML = entries.length ? entries.join('') : '<li>No PDFs waiting in the inbox.</li>';
+    $('pipelineList').innerHTML = entries.length ? entries.join('') : '<li>Nothing waiting.</li>';
     const unsupported = p.unsupported || [];
     $('pipelineError').textContent = rescan.error || p.last_error || (unsupported.length ? 'Unsupported files left in the incoming folder: ' + unsupported.slice(0, 5).join(', ') + (unsupported.length > 5 ? ' …' : '') : '');
   } catch {
-    $('ollamaItem').hidden = false; $('ollamaDot').className = 'dot warn'; $('ollamaStatus').textContent = uiText('statusUnavailable');
-    $('modelStatus').textContent = ''; $('pipelineCount').textContent = 'Pipeline';
+    // Status unknown: do not guess about Ollama, keep it hidden.
+    $('ollamaItem').hidden = true; $('modelStatus').textContent = uiText('statusUnavailable'); $('pipelineCount').textContent = '–';
   }
 }
 
@@ -1506,9 +1519,8 @@ $('tagInput').onkeydown = e => {
 };
 $('titleInput').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); saveDetails() } };
 function applyView(view) {
-  const v = view === 'columns' ? 'columns' : 'compact';
-  root.classList.toggle('view-columns', v === 'columns');
-  root.classList.toggle('view-compact', v === 'compact');
+  const v = ['icons', 'list', 'columns'].includes(view) ? view : 'icons';
+  ['icons', 'list', 'columns'].forEach(m => root.classList.toggle('view-' + m, v === m));
   document.querySelectorAll('.view-switch [data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
 }
 document.querySelectorAll('.view-switch [data-view]').forEach(b => b.onclick = () => { store.set(VIEW_KEY, b.dataset.view); applyView(b.dataset.view) });

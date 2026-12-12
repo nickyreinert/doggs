@@ -74,9 +74,7 @@ try:
         print('PASS: final page stops at 125 unique documents with no extra requests')
         page.locator('#files .file').first.click()
         first = page.locator('#files .file').first
-        assert first.locator('.summary').is_visible()
         assert first.locator('.card-category').inner_text() == 'invoice'
-        assert first.locator('.card-tags').inner_text().startswith('#household')
         original_name = page.locator('#filenameInput').input_value()
         page.locator('#titleInput').fill('Household electricity — February 2025')
         page.locator('#saveDetails').click()

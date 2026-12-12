@@ -140,11 +140,40 @@ class ClassifyBackendTests(unittest.TestCase):
     def test_footer_markup_and_script_use_the_backend_label(self):
         client = self.doggs.app.test_client()
         html = client.get("/").get_data(as_text=True)
-        self.assertIn("Loading status", html)
-        self.assertIn('id="modelStatus"', html); self.assertIn('id="ollamaItem"', html)
+        self.assertIn('id="modelStatus"', html); self.assertIn('id="ollamaItem" tabindex="0" hidden', html)  # hidden until the status says Ollama is used
         js = client.get("/static/js/app.js").get_data(as_text=True)
         self.assertNotIn("'Ollama connected'", js)
-        self.assertIn("classify_backend_label", js); self.assertIn("search/embeddings", client.get("/static/js/i18n.js").get_data(as_text=True))
+        self.assertIn("classify_backend_label", js); self.assertIn("ollamaRoleSearch: 'search'", client.get("/static/js/i18n.js").get_data(as_text=True))
+
+    def test_ollama_footer_item_rule(self):
+        """Ollama is shown only for the local classifier (classify_backend ollama) or enabled search embeddings; Claude + embeddings off hides it."""
+        import re
+        client = self.doggs.app.test_client()
+        js = client.get("/static/js/app.js").get_data(as_text=True)
+        fn = js[js.index("function ollamaFooterRole(s)"):]; fn = fn[:fn.index("\n}\n")]
+        self.assertIn("(s.classify_backend || 'claude') === 'ollama'", fn)
+        self.assertIn("return s.embeddings_enabled ? uiText('ollamaRoleSearch') : ''", fn)
+        self.assertNotIn("$('ollamaItem').hidden = false", js)
+        self.assertIn("$('ollamaItem').hidden = !ollamaRole", js)
+        # Server side of the rule: claude + embeddings off reports exactly the inputs that make the item absent.
+        with patch.object(self.doggs, "AI_MODE", "heuristic"):
+            self.backend("claude")
+            self.doggs.STATUS_CACHE["payload"] = None
+            with patch.object(self.doggs.requests, "get", side_effect=self.doggs.requests.RequestException("x")):
+                data = client.get("/api/status").get_json()
+            self.assertEqual("claude", data["classify_backend"]); self.assertFalse(data["embeddings_enabled"])
+            self.assertEqual("", self.ollama_role(data))
+        for backend, mode, role in (("claude", "ollama", "search"), ("ollama", "heuristic", "local LLM"), ("heuristic", "ollama", "search"), ("heuristic", "heuristic", "")):
+            with patch.object(self.doggs, "AI_MODE", mode):
+                self.backend(backend); self.doggs.STATUS_CACHE["payload"] = None
+                with patch.object(self.doggs.requests, "get", side_effect=self.doggs.requests.RequestException("x")):
+                    self.assertEqual(role, self.ollama_role(client.get("/api/status").get_json()), (backend, mode))
+
+    @staticmethod
+    def ollama_role(status):
+        """Python mirror of ollamaFooterRole() in app.js (the JS test above pins its text)."""
+        if (status.get("classify_backend") or "claude") == "ollama": return "local LLM"
+        return "search" if status.get("embeddings_enabled") else ""
 
     def test_ui_is_english_only(self):
         """Labels, tooltips and dialogs are English; German stays in document data only."""

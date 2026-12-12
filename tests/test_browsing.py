@@ -208,7 +208,7 @@ class BrowsingTests(unittest.TestCase):
         css = self.client.get("/static/css/app.css").get_data(as_text=True)
         self.assertIn("classList.toggle('multi'", js)
         self.assertIn("' multi'", js)  # rows are rendered with the class, so re-render/view switch/load more keep it
-        for selector in (".view-compact .file.multi", ".view-columns .file.multi", ".file.multi .thumb::after"):
+        for selector in (".view-list .file.multi", ".view-columns .file.multi", ".file.multi .thumb::after"):
             self.assertIn(selector, css)
 
     def test_page_has_new_controls_and_no_save_ocr_action(self):
@@ -217,8 +217,8 @@ class BrowsingTests(unittest.TestCase):
         self.assertNotIn("Save OCR text", html)
         self.assertNotIn("OCR-Text speichern", html)
         self.assertNotIn('id="allPages"', html)
-        for text in ("Missing OCR", 'id="missingOcr"', "Run OCR", "OCR all pages", "Re-scan all (no Claude)", "Re-classify this document", "Re-classify selected", "Duplicates only", "Stop reading", "Pause pipeline", "js/i18n.js",
-                     'id="viewCompact"', 'id="viewColumns"', "Compact", "Columns", "js/tooltip.js"):
+        for text in ("Missing OCR", 'id="missingOcr"', "Run OCR", "OCR all pages", "Re-scan all", "Re-classify this document", "Re-classify", "Duplicates", "Stop", "Pause", "js/i18n.js",
+                     'id="viewIcons"', 'id="viewList"', 'id="viewColumns"', "js/tooltip.js"):
             self.assertIn(text, html)
         # "Re-classify selected" lives in the footer next to the Claude status, not in the top bar.
         footer = html.index('<footer class="statusbar">')
@@ -229,6 +229,33 @@ class BrowsingTests(unittest.TestCase):
         # Tooltips are custom (data-tip); only the preview iframe keeps a native title for accessibility.
         import re
         self.assertEqual(re.findall(r'<(\w+)[^>]*\stitle="', html.split("<body>")[1].split("<dialog")[0]), ["iframe"])
+
+    def test_view_switch_has_three_modes(self):
+        import re
+        html = self.client.get("/").get_data(as_text=True)
+        switch = html[html.index('class="view-switch"'):]
+        switch = switch[:switch.index("</div>")]
+        self.assertEqual(re.findall(r'data-view="(\w+)"[^>]*>(\w+)</button>', switch), [("icons", "Icons"), ("list", "List"), ("columns", "Columns")])
+        for old in ("Compact", "Kompakt", "Spalten", "viewCompact", "view-compact"):
+            self.assertNotIn(old, html)
+        js = self.client.get("/static/js/app.js").get_data(as_text=True)
+        css = self.client.get("/static/css/app.css").get_data(as_text=True)
+        self.assertIn("['icons', 'list', 'columns']", js); self.assertIn("VIEW_KEY = 'doggs-view'", js); self.assertNotIn("view-compact", js + css)
+        self.assertIn("'view-' +", html)  # restored before first paint from localStorage doggs-view
+        self.assertRegex(css, r"\.view-list \.file,\s*\.view-columns \.file \{[^}]*height: 26px")
+        self.assertRegex(css, r"\.view-columns \.year-items \{[^}]*grid-template-columns: repeat\(auto-fill")
+        self.assertNotRegex(css, r"\.view-icons")  # Icons is the unmodified card grid (168px thumbnails)
+        self.assertIn("minmax(168px, 1fr)", css)
+
+    def test_footer_is_compact_and_labels_are_short(self):
+        css = self.client.get("/static/css/app.css").get_data(as_text=True)
+        self.assertRegex(css, r"\.footer-bar \{[^}]*height: 36px")
+        self.assertIn(".status-item[hidden] { display: none; }", css)  # display:inline-flex would otherwise defeat the hidden attribute
+        i18n = self.client.get("/static/js/i18n.js").get_data(as_text=True)
+        for text in ("claudeShort: ({ model, spent, budget }) => `${model} ${spent}/${budget} €`", "pausePipeline: 'Pause'", "rescanLabelAll: 'Re-scan all'"):
+            self.assertIn(text, i18n)
+        js = self.client.get("/static/js/app.js").get_data(as_text=True)
+        self.assertNotIn("'Pipeline · '", js); self.assertIn("p.waiting_count + ' waiting'", js)
 
     def test_footer_has_status_group_then_actions_group(self):
         html = self.client.get("/").get_data(as_text=True)

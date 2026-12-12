@@ -12,7 +12,7 @@
       if (t === 'midnight') t = 'dark';
       if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
       if (localStorage.getItem('doggs-sidebar') === 'closed') document.documentElement.classList.add('sidebar-closed');
-      document.documentElement.classList.add(localStorage.getItem('doggs-view') === 'columns' ? 'view-columns' : 'view-compact');
+      document.documentElement.classList.add('view-' + (['icons', 'list', 'columns'].indexOf(localStorage.getItem('doggs-view')) >= 0 ? localStorage.getItem('doggs-view') : 'icons'));
     } catch (e) {}
   </script>
 </head>
@@ -22,14 +22,15 @@
   <div class="brand"><span class="brand-logo">🐶🐶</span><span class="brand-name">DOGGS</span></div>
   <label class="search" for="query">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="query" type="search" placeholder="Search title, summary, filename…" autocomplete="off" data-tip="Searches title, summary, filename and the stored OCR text.">
+    <input id="query" type="search" placeholder="Search…" autocomplete="off" data-tip="Searches title, summary, filename and the stored OCR text (Ctrl+Q).">
     <kbd>Ctrl Q</kbd>
   </label>
   <span class="result-count" id="resultCount"></span>
   <div class="topbar-actions">
     <div class="view-switch" role="group" aria-label="Document list view">
-      <button type="button" id="viewCompact" data-view="compact" aria-pressed="true" data-tip="Compact: one long list, one document per row.">Compact</button>
-      <button type="button" id="viewColumns" data-view="columns" aria-pressed="false" data-tip="Columns: several columns side by side, shows more documents at once.">Columns</button>
+      <button type="button" id="viewIcons" data-view="icons" aria-pressed="true" data-tip="Icons: large thumbnails in a grid.">Icons</button>
+      <button type="button" id="viewList" data-view="list" aria-pressed="false" data-tip="List: one line per document with date and category.">List</button>
+      <button type="button" id="viewColumns" data-view="columns" aria-pressed="false" data-tip="Columns: several columns of one-line entries, shows the most documents.">Columns</button>
     </div>
     <button type="button" class="icon-button" id="previewToggle" data-tip="Show or hide the preview (Ctrl+E)" aria-label="Show or hide the preview" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
     <button type="button" class="icon-button" id="settingsButton" data-tip="Open settings (Ctrl+S)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -39,7 +40,7 @@
   <aside class="sidebar" id="sidebar" aria-label="Filters">
     <div class="sidebar-head">
       <span>Filters</span>
-      <button type="button" class="link-button" id="resetFilters" data-tip="Reset all filters and the search.">Reset all</button>
+      <button type="button" class="link-button" id="resetFilters" data-tip="Reset all filters and the search.">Reset</button>
     </div>
     <section class="facet">
       <h4 id="yearsLabel">Year <kbd>Ctrl Y</kbd></h4>
@@ -57,7 +58,7 @@
       <label class="toggle-row" for="duplicates" data-tip="Shows only documents that exist more than once (same content).">
         <input id="duplicates" type="checkbox" role="switch">
         <span class="toggle-track" aria-hidden="true"></span>
-        <span class="toggle-label">Duplicates only</span>
+        <span class="toggle-label">Duplicates</span>
         <span class="count" id="duplicateCount">0</span>
       </label>
       <label class="toggle-row" for="missingOcr" data-tip="Shows only documents without stored OCR text, e.g. to run OCR on them selectively.">
@@ -66,7 +67,7 @@
         <span class="toggle-label">Missing OCR</span>
         <span class="count" id="missingOcrCount">0</span>
       </label>
-      <button type="button" class="button danger-soft small" id="cleanDuplicatesButton" data-tip="Keeps only one original of each duplicate group; the copies go to the trash folder." hidden>Remove all duplicate copies</button>
+      <button type="button" class="button danger-soft small" id="cleanDuplicatesButton" data-tip="Removes all duplicate copies: keeps one original of each group, the copies go to the trash folder." hidden>Remove copies</button>
     </section>
     <section class="facet facet-tags">
       <h4>Tags <kbd>Ctrl F</kbd></h4>
@@ -79,7 +80,7 @@
     <div class="browser-wrap">
       <div class="selection-bar" id="selectionBar" hidden>
         <span id="selectionCount"></span>
-        <span class="meta">Drag onto a category or tag to assign</span>
+        <span class="meta" data-tip="Drag the selection onto a category or tag to assign it.">Drag to assign</span>
         <button type="button" class="link-button" id="clearMulti">Clear</button>
       </div>
       <section class="browser" id="files" aria-label="Documents"></section>
@@ -111,8 +112,7 @@
             <div class="editor-grid">
               <label class="field">
                 <span>Display title</span>
-                <input id="titleInput" maxlength="500" placeholder="Give this document a useful name" aria-describedby="titleHint">
-                <small class="field-hint" id="titleHint">Your title stays when the document is re-extracted. Clear it to use the automatic title.</small>
+                <input id="titleInput" maxlength="500" placeholder="Title" data-tip="Your title is kept when the document is re-extracted. Clear it to use the automatic title.">
               </label>
               <label class="field">
                 <span>Category</span>
@@ -139,8 +139,7 @@
               </div>
               <label class="field">
                 <span>Filename</span>
-                <input id="filenameInput" spellcheck="false" aria-describedby="filenameHint">
-                <small class="field-hint" id="filenameHint">Rename the file on disk. This is separate from its display title.</small>
+                <input id="filenameInput" spellcheck="false" data-tip="Renames the file on disk; separate from the display title.">
               </label>
             </div>
           </details>
@@ -159,7 +158,7 @@
       </div>
       <div id="duplicatesView">
         <div class="dupes-head">
-          <span class="meta">Use the bin button on a copy to remove it.</span>
+          <span class="meta">Bin button removes a copy</span>
         </div>
         <div class="dupes-grid" id="duplicatesGrid"></div>
       </div>
@@ -170,15 +169,15 @@
 <footer class="statusbar">
   <div class="footer-bar">
     <div class="footer-status" id="footerStatus">
-      <span class="status-item" id="ollamaItem" tabindex="0" data-tip="Ollama server (only shown when it is used): semantic search (embeddings) or, if selected, the local classification model. The active classification backend is shown next to it."><span class="dot" id="ollamaDot"></span><span id="ollamaStatus">Loading status…</span></span>
+      <span class="status-item" id="ollamaItem" tabindex="0" hidden data-tip="Ollama (shown only while it is used)"><span class="dot" id="ollamaDot"></span><span id="ollamaStatus"></span></span>
       <span class="status-item muted" id="modelStatus" tabindex="0"></span>
-      <button type="button" class="status-item status-pipeline" id="pipelineSummary" data-tip="Expand or collapse the queue and the current processing (Ctrl+Space)"><span id="pipelineCount">Pipeline</span></button>
+      <button type="button" class="status-item status-pipeline" id="pipelineSummary" data-tip="Documents waiting in the inbox. Click to expand or collapse the queue (Ctrl+Space)"><span id="pipelineCount">…</span></button>
     </div>
     <div class="footer-actions" id="footerActions">
-      <button type="button" class="button footer-button" id="pausePipeline" data-tip="Pause or resume processing of new documents (Ctrl+P). A document that is already running is finished first."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><span id="pausePipelineLabel">Pause pipeline</span></button>
-      <button type="button" class="button footer-button" id="scanNow" data-tip="No documents are selected, so this re-scans the whole archive (all documents): quick OCR of the first page and heuristics (date, tags, filename). Does NOT call Claude and causes no Claude cost. Select documents first to re-scan only those. (Ctrl+R)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span id="scanNowLabel">Re-scan all (no Claude)</span></button>
-      <button type="button" class="button footer-button" id="stopScan" hidden data-tip="Stop the running re-read (Ctrl+Shift+S)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg><span>Stop reading</span></button>
-      <button type="button" class="button primary footer-button" id="reclassifyButton" data-tip="Selects documents (by year and the list filters) and lets Claude Haiku determine date, category, tags, filename and summary again. Costs Claude calls: the count and estimated cost are shown first and a second click confirms. Original files are never deleted."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg><span>Re-classify selected</span></button>
+      <button type="button" class="button footer-button" id="pausePipeline" data-tip="Pause or resume processing of new documents (Ctrl+P). A document that is already running is finished first."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><span id="pausePipelineLabel">Pause</span></button>
+      <button type="button" class="button footer-button" id="scanNow" data-tip="No documents are selected, so this re-scans the whole archive (all documents): quick OCR of the first page and heuristics (date, tags, filename). Does NOT call Claude and causes no Claude cost. Select documents first to re-scan only those. (Ctrl+R)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span id="scanNowLabel">Re-scan all</span></button>
+      <button type="button" class="button footer-button" id="stopScan" hidden data-tip="Stop the running re-read (Ctrl+Shift+S)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg><span>Stop</span></button>
+      <button type="button" class="button primary footer-button" id="reclassifyButton" data-tip="Selects documents (by year and the list filters) and lets Claude Haiku determine date, category, tags, filename and summary again. Costs Claude calls: the count and estimated cost are shown first and a second click confirms. Original files are never deleted."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg><span>Re-classify</span></button>
       <button type="button" class="icon-button small" id="pipelineToggle" data-tip="Expand the pipeline (Ctrl+Space)" aria-label="Expand the pipeline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
     </div>
   </div>
