@@ -6,7 +6,60 @@ let anchorId = null, dragging = false, toastTimer;
 const $ = id => document.getElementById(id);
 const root = document.documentElement;
 const THEME_KEY = 'doggs-theme', SIDEBAR_KEY = 'doggs-sidebar', LIST_WIDTH_KEY = 'doggs-list-width', VIEW_KEY = 'doggs-view', DENSITY_KEY = 'doggs-density';
-const store = { get: key => { try { return localStorage.getItem(key) } catch { return null } }, set: (key, value) => { try { localStorage.setItem(key, value) } catch {} } };
+// UI state that survives a reload (per browser): selection ids, open document, and sidebar filters/search text.
+const SELECTION_KEY = 'doggs-selection', ACTIVE_KEY = 'doggs-active', FILTERS_KEY = 'doggs-filters';
+const store = { get: key => { try { return localStorage.getItem(key) } catch { return null } }, set: (key, value) => { try { localStorage.setItem(key, value) } catch {} }, remove: key => { try { localStorage.removeItem(key) } catch {} } };
+
+// The multi-selection is stored as a JSON array of document ids; `selectionRestored` keeps early renders from overwriting it before it is loaded.
+let selectionRestored = false;
+function saveSelection() {
+  if (!selectionRestored) return;
+  if (multi.size) store.set(SELECTION_KEY, JSON.stringify([...multi])); else store.remove(SELECTION_KEY);
+}
+function storedList(key) {
+  try { const v = JSON.parse(store.get(key) || '[]'); return Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && x))] : [] } catch { return [] }
+}
+// Restore before the first list render. Ids are checked against the whole index (not only the loaded page); unknown ids are dropped silently.
+async function restoreSelection() {
+  let ids = storedList(SELECTION_KEY);
+  if (ids.length) {
+    try {
+      const r = await fetch('/api/documents/exists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, demo: state.demo }) });
+      if (r.ok) { const known = new Set((await r.json()).existing || []); ids = ids.filter(id => known.has(id)) }
+    } catch {}
+  }
+  ids.forEach(id => multi.add(id));
+  selectionRestored = true;
+  saveSelection();
+}
+
+function saveFilters() {
+  const f = { q: state.q, years: [...state.years], categories: [...state.categories], types: [...state.types], tags: [...state.tags], duplicates: state.duplicates, missingOcr: state.missingOcr, extraction: state.extraction, tagSearch: $('tagSearch').value };
+  const empty = !f.q && !f.years.length && !f.categories.length && !f.types.length && !f.tags.length && !f.duplicates && !f.missingOcr && !f.extraction && !f.tagSearch.trim();
+  if (empty) store.remove(FILTERS_KEY); else store.set(FILTERS_KEY, JSON.stringify(f));
+}
+// On a bare URL, rebuild the filters and the open document from storage; a URL with parameters always wins.
+function hydrateUrlFromStorage() {
+  const p = new URLSearchParams(location.search);
+  const keys = ['q', 'years', 'categories', 'types', 'tags', 'duplicates', 'missing_ocr', 'extraction'];
+  if (!keys.some(k => p.has(k))) {
+    try {
+      const f = JSON.parse(store.get(FILTERS_KEY) || 'null');
+      if (f && typeof f === 'object') {
+        const list = v => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x).join(',') : '';
+        if (typeof f.q === 'string' && f.q) p.set('q', f.q);
+        [['years', 'years'], ['categories', 'categories'], ['types', 'types'], ['tags', 'tags']].forEach(([k, name]) => { const v = list(f[k]); if (v) p.set(name, v) });
+        if (f.duplicates === true) p.set('duplicates', '1');
+        if (f.missingOcr === true) p.set('missing_ocr', '1');
+        if (['new', 'old'].includes(f.extraction)) p.set('extraction', f.extraction);
+        if (typeof f.tagSearch === 'string') $('tagSearch').value = f.tagSearch;
+      }
+    } catch {}
+  }
+  const active = store.get(ACTIVE_KEY);
+  if (!p.has('document') && active) { p.set('document', active); p.set('preview', '0') }
+  history.replaceState({}, '', location.pathname + (p.size ? '?' + p.toString() : ''));
+}
 
 // 'auto' follows the OS color scheme; 'light'/'dark' force one. Older theme names fall back to auto (midnight -> dark).
 function currentTheme() {
@@ -63,6 +116,8 @@ function syncUrl(push = false) {
   if (documentId) p.set('document', documentId);
   if (documentId && !state.preview) p.set('preview', '0');
   if ($('settingsDialog').open) { p.set('settings', '1'); p.set('settings-tab', activeSettingsTab); }
+  if (documentId) store.set(ACTIVE_KEY, documentId); else store.remove(ACTIVE_KEY);
+  saveFilters();
   history[push ? 'pushState' : 'replaceState']({}, '', location.pathname + (p.size ? '?' + p.toString() : ''));
 }
 
@@ -521,6 +576,7 @@ function markActiveFile() {
   $('selectionBar').hidden = multi.size < 2;
   $('selectionCount').textContent = uiText('selectionCount', { n: multi.size, shown, hidden });
   updateRescanButton();
+  saveSelection();
 }
 
 function toggleMulti(id) {
@@ -541,6 +597,7 @@ function selectRange(fromId, toId) {
 }
 
 function clearMulti() {
+  store.remove(SELECTION_KEY);  // Clear also forgets the stored selection
   if (!multi.size) return;
   multi.clear();
   markActiveFile();
@@ -1508,7 +1565,7 @@ $('previewToggle').onclick = () => {
 $('closePreview').onclick = () => setPreview(false);
 $('pipelineSummary').onclick = togglePipeline;
 $('query').oninput = e => { state.q = e.target.value.trim(); syncUrl(); clearTimeout(timer); timer = setTimeout(refresh, 250) };
-$('tagSearch').oninput = () => renderTags(visibleTags);
+$('tagSearch').oninput = () => { renderTags(visibleTags); saveFilters() };
 $('tagAliasSearch').oninput = renderTagAliases;
 $('tagInput').oninput = () => { clearTimeout(tagSuggest.timer); tagSuggest.timer = setTimeout(loadTagSuggestions, 120) };
 $('tagInput').onfocus = () => loadTagSuggestions();
@@ -1561,6 +1618,9 @@ $('resetFilters').onclick = () => {
   state.q = ''; state.years = new Set(); state.categories = new Set(); state.types = new Set(); state.tags = new Set(); state.duplicates = false; state.missingOcr = false; state.extraction = '';
   applyExtractionFilter();
   $('query').value = ''; $('duplicates').checked = false; $('missingOcr').checked = false; $('tagSearch').value = ''; $('cleanDuplicatesButton').hidden = true;
+  // Reset forgets the stored selection and filters too, so they do not return after a reload.
+  multi.clear(); store.remove(SELECTION_KEY); store.remove(FILTERS_KEY);
+  markActiveFile();
   syncUrl(true);
   refresh();
 };
@@ -1733,8 +1793,9 @@ $('files').addEventListener('scroll', () => {
 }, { passive: true });
 
 $('sidebarToggle').setAttribute('aria-expanded', String(!root.classList.contains('sidebar-closed')));
+hydrateUrlFromStorage();
 restoreUrlState();
-refresh();
+restoreSelection().finally(() => refresh());
 refreshStatus();
 checkFirstRunSetup();
 window.addEventListener('popstate', () => { restoreUrlState(); refresh() });

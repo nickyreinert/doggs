@@ -1754,6 +1754,15 @@ def api_index():
     response.headers["Cache-Control"] = "private, no-cache"
     return response
 
+@app.post("/api/documents/exists")
+def api_documents_exist():
+    """Tell the browser which remembered document ids still exist, so a restored selection can drop stale ones. Read-only."""
+    payload = request.get_json(silent=True) or {}
+    ids = [str(value) for value in payload.get("ids", []) if value][:5000] if isinstance(payload.get("ids"), list) else []
+    rows = demo_document_rows() if payload.get("demo") is True else read_rows()
+    known = {row.get("id") for row in rows}
+    return jsonify({"existing": [value for value in dict.fromkeys(ids) if value in known]})
+
 @app.get("/api/external/v1/catalog")
 def external_catalog():
     """List filter vocabularies for an authorized external document-search client."""

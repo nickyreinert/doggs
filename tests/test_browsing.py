@@ -211,6 +211,32 @@ class BrowsingTests(unittest.TestCase):
         for selector in (".view-list .file.multi", ".view-columns .file.multi", ".file.multi .thumb::after"):
             self.assertIn(selector, css)
 
+    def test_persistent_ui_state_hooks_and_clear_reset_remove_keys(self):
+        import re
+        js = self.client.get("/static/js/app.js").get_data(as_text=True)
+        for key in ("doggs-selection", "doggs-active", "doggs-filters", "doggs-view", "doggs-density"):
+            self.assertIn("'" + key + "'", js)
+        self.assertIn("store.remove", js)
+        self.assertIn("JSON.stringify([...multi])", js)  # selection is stored as a JSON array of ids
+        # Restore happens before the first list render, and the existing "N selected (K hidden)" text is reused.
+        self.assertRegex(js, r"restoreSelection\(\)\.finally\(\(\) => refresh\(\)\)")
+        self.assertLess(js.index("hydrateUrlFromStorage();"), js.index("restoreSelection().finally"))
+        self.assertIn("selectionCount", js)
+        # Clear and Reset drop the stored values.
+        clear = js[js.index("function clearMulti()"):]
+        self.assertIn("store.remove(SELECTION_KEY)", clear[:clear.index("\n}\n")])
+        reset = js[js.index("$('resetFilters').onclick"):]
+        reset = reset[:reset.index("\n};\n")]
+        self.assertIn("store.remove(SELECTION_KEY)", reset)
+        self.assertIn("store.remove(FILTERS_KEY)", reset)
+
+    def test_documents_exist_endpoint_filters_unknown_ids(self):
+        self.doggs.write_rows([self.row("a"), self.row("b")])
+        data = self.client.post("/api/documents/exists", json={"ids": ["a", "gone", "b", "a"]}).json
+        self.assertEqual(data["existing"], ["a", "b"])
+        self.assertEqual(self.client.post("/api/documents/exists", json={"ids": "a"}).json["existing"], [])
+        self.assertEqual(self.client.post("/api/documents/exists", json={}).json["existing"], [])
+
     def test_page_has_new_controls_and_no_save_ocr_action(self):
         html = self.client.get("/").get_data(as_text=True)
         self.assertNotIn("saveOcr", html)
