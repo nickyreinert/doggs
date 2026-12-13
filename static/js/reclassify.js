@@ -56,18 +56,17 @@
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.started) { showToast(d.message || uiText('rcCouldNotStart')); renderDialog(); return; }
     el('reclassifyDialog').close();
+    if (d.queued) showToast(uiText('rcQueued', { n: d.count }));  // joined a running manual queue
     sel.running = true;
     startPolling();
   }
 
   el('reclassifyButton').onclick = () => {
     if (!multi.size && !state.selected) { showToast(uiText('rcNothingSelected')); return; }
-    if (sel.running) { showToast(uiText('rcAlreadyRunning')); return; }
     el('reclassifyDialog').showModal(); load();
   };
   el('runLlm').onclick = () => {  // "Re-classify this document" in the preview: same dialog, this one document
     if (!state.selected) return;
-    if (sel.running) { showToast(uiText('rcAlreadyRunning')); return; }
     el('reclassifyDialog').showModal(); load([state.selected.id]);
   };
   el('reclassifyRun').onclick = run;

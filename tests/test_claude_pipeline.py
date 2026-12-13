@@ -80,13 +80,15 @@ class PipelineTests(unittest.TestCase):
         for name in ("archive", "incoming", "duplicates"): (root / name).mkdir()
         self.root, self.archive = root, root / "archive"
         paths = patch.multiple(self.doggs, CSV_PATH=root / "index.csv", SETTINGS_PATH=root / "settings.json", ARCHIVE_DIR=root / "archive",
-                               DUPLICATE_DIR=root / "duplicates", CLAUDE_BUDGET_PATH=root / "budget.json", CLAUDE_USAGE_PATH=root / "usage.jsonl")
+                               DUPLICATE_DIR=root / "duplicates", INCOMING_DIR=root / "incoming", CLAUDE_BUDGET_PATH=root / "budget.json", CLAUDE_USAGE_PATH=root / "usage.jsonl")
         paths.start(); self.addCleanup(paths.stop)
         cache = patch.dict(self.doggs.INDEX_CACHE, {"signature": None, "rows": (), "loaded_at": 0.0}, clear=True)
         cache.start(); self.addCleanup(cache.stop)
         environment = patch.dict(os.environ, {"TAG_PROPOSALS_PATH": str(root / "proposals.json")}); environment.start(); self.addCleanup(environment.stop)
         self.doggs.write_settings({}); self.doggs.write_rows([])
         self.doggs.PIPELINE_STATE["paused"] = False
+        self.doggs.MANUAL_QUEUE.clear(); self.doggs.RECLASSIFY_WORKER = None
+        self.client = self.doggs.app.test_client()
         self.calls = []
         def fake_cli(prompt, cfg):
             self.calls.append(cfg["model"]); return ANSWER
@@ -160,8 +162,64 @@ class PipelineTests(unittest.TestCase):
         paths = [item["path"] for item in backlog]
         self.assertEqual(len(paths), len(set(paths)))  # no document listed twice
         self.assertEqual(expected, paths)  # current item first, then the rest of the queue in order
-        self.assertEqual(("wird klassifiziert", "wartet auf Klassifikation"), (backlog[0]["state"], backlog[1]["state"]))
+        self.assertEqual(("wird klassifiziert", "wartet auf Klassifizierung"), (backlog[0]["stage"], backlog[1]["stage"]))  # was "wartet auf Klassifikation"
         self.assertEqual(("", ""), (self.doggs.PIPELINE_STATE["processing_path"], self.doggs.PIPELINE_STATE["processing"]))  # cleared after the call
+
+    def test_incoming_file_waits_for_ocr_then_for_classification(self):
+        self.at(DAY)
+        scan = self.blank_pdf("scan.pdf")
+        self.doggs.STATUS_CACHE["payload"] = None
+        with patch.object(self.doggs, "OCR_AUTO", False):
+            backlog = self.client.get("/api/status").get_json()["pipeline"]["backlog"]
+        self.assertEqual([("scan.pdf", "wartet auf OCR", "automatic")], [(i["name"], i["stage"], i["list"]) for i in backlog])
+        # OCR delivers text: the document is archived and waits for the night run
+        with patch.object(self.doggs, "OCR_AUTO", True), patch.object(self.doggs, "ocr_top_region", return_value=LONG_TEXT):
+            self.doggs.process_file(scan)
+        self.doggs.STATUS_CACHE["payload"] = None
+        backlog = self.client.get("/api/status").get_json()["pipeline"]["backlog"]
+        self.assertEqual([("wartet auf Klassifizierung", "automatic")], [(i["stage"], i["list"]) for i in backlog])
+        self.assertEqual([], self.calls)  # no Claude call outside the window
+
+    def test_backlog_lists_manual_before_automatic_with_stages(self):
+        self.at(DAY)
+        with patch.object(self.doggs, "OCR_AUTO", False), patch.object(self.doggs, "ocr_top_region", side_effect=AssertionError("no OCR")), \
+             patch.object(self.doggs, "ocr_text", side_effect=AssertionError("no OCR")):
+            self.doggs.process_file(self.blank_pdf("scan-manual.pdf"))  # archived without text: needs OCR
+        self.doggs.process_file(self.text_pdf("manual-text.pdf", text="Allianz Hausrat manuell " * 6))  # pending, has text
+        self.doggs.process_file(self.text_pdf("auto.pdf", text="Allianz Hausrat automatisch " * 6))  # pending, automatic list
+        scan_row, text_row, auto_row = self.rows()  # archived in processing order
+        self.assertEqual(("no_text", "pending_llm", "pending_llm"), (scan_row["llm_status"], text_row["llm_status"], auto_row["llm_status"]))
+        self.doggs.enqueue_manual([scan_row["id"], text_row["id"]], {row["id"]: row for row in self.rows()}, start=False)
+        self.doggs.STATUS_CACHE["payload"] = None
+        backlog = self.client.get("/api/status").get_json()["pipeline"]["backlog"]
+        self.assertEqual(["manual", "manual", "automatic"], [item["list"] for item in backlog])
+        self.assertEqual(["wartet auf OCR", "wartet auf Klassifizierung", "wartet auf Klassifizierung"], [item["stage"] for item in backlog])
+        self.assertEqual([scan_row["id"], text_row["id"]], [item["id"] for item in self.doggs.MANUAL_QUEUE])  # request order
+        self.assertEqual(3, len({item["path"] for item in backlog}))  # the manual-text document is listed once, in the manual list
+        self.doggs.MANUAL_QUEUE.clear()
+
+    def test_manual_request_during_automatic_run_is_queued_and_starts_without_window(self):
+        self.at(DAY)  # 14:00: outside the night window the whole time
+        self.doggs.process_file(self.text_pdf("auto.pdf", text="Allianz Hausrat automatisch " * 6))  # pending: for the night run
+        self.doggs.process_file(self.text_pdf("manual.pdf", text="Allianz Hausrat manuell " * 6))
+        manual_row = next(row for row in self.rows() if "manual" in Path(row["stored_path"]).name)
+        self.doggs.mutate_row(manual_row["id"], lambda item: item.update(llm_status=""))  # not pending: only the manual request classifies it
+        self.assertFalse(self.doggs.claude_status(DAY)["automatic_allowed"])
+        seen = {}
+        def cli_during_automatic_run(prompt, cfg):
+            if "started" not in seen:  # the automatic run is active now: a manual request arrives
+                response = self.doggs.app.test_client().post("/api/reclassify", json={"ids": [manual_row["id"]], "confirm": True, "expected_count": 1})
+                seen.update(started=response.get_json(), worker=self.doggs.RECLASSIFY_WORKER)
+            self.calls.append(cfg["model"]); return ANSWER
+        with patch.object(self.doggs.llm_claude, "run_cli", side_effect=cli_during_automatic_run), patch.object(self.doggs.shutil, "which", return_value="/usr/bin/claude"):
+            classified = self.doggs.process_llm_queue(NIGHT)  # the automatic run, inside the window
+            seen["worker"].join(10)
+        self.assertTrue(seen["started"]["started"]); self.assertFalse(seen["started"]["queued"])  # no manual run was active: it starts right away
+        self.assertEqual(1, classified)  # the automatic run classified its own document only
+        self.assertEqual(2, len(self.calls))
+        manual_after = next(row for row in self.rows() if row["id"] == manual_row["id"])
+        self.assertEqual(("", "versicherung"), (manual_after["llm_status"], manual_after["category"]))
+        self.assertEqual([], self.doggs.MANUAL_QUEUE)
 
     def test_cli_failure_marks_llm_failed_and_is_not_retried(self):
         self.at(NIGHT)

@@ -39,6 +39,8 @@ class ReclassifyTests(unittest.TestCase):
         self.archive = root / "archive"
         self.client = self.doggs.app.test_client()
         self.doggs.RECLASSIFY_STATE.update(state="idle", current=0, total=0, ok=0, failed=[], stop_requested=False)
+        self.doggs.MANUAL_QUEUE.clear(); self.addCleanup(setattr, self.doggs, "RECLASSIFY_WORKER", None)
+        self.doggs.RECLASSIFY_WORKER = None
         self.doggs.write_settings({})
 
     def row(self, row_id, year="2025", name=None, **values):
@@ -135,7 +137,10 @@ class ReclassifyTests(unittest.TestCase):
             self.assertEqual([], started)
             ok = post(ids=["a", "b", "ghost"], confirm=True, expected_count=2)
             self.assertEqual(200, ok.status_code); self.assertEqual(2, ok.get_json()["count"]); self.assertEqual(1, len(started))
-            self.assertEqual(409, post(ids=["a"], confirm=True, expected_count=1).status_code)  # already running
+            # A request while a worker runs is queued, not refused: it joins the queue and no second thread starts.
+            queued = post(ids=["a"], confirm=True, expected_count=1)
+            self.assertEqual(200, queued.status_code); self.assertTrue(queued.get_json()["queued"]); self.assertEqual(1, len(started))
+            self.assertEqual(["a", "b"], [item["id"] for item in self.doggs.MANUAL_QUEUE if item["state"] == "waiting"])  # "a" is still waiting: not queued twice
 
     def test_missing_cli_is_reported_without_starting(self):
         self.seed(self.row("a"))
@@ -157,14 +162,16 @@ class ReclassifyTests(unittest.TestCase):
         thread.assert_called_once(); self.assertIs(worker, self.doggs.RECLASSIFY_WORKER)
         self.assertEqual("running", self.doggs.RECLASSIFY_STATE["state"])
 
-    def test_live_worker_blocks_a_second_run(self):
-        self.seed(self.row("a"))
-        self.addCleanup(setattr, self.doggs, "RECLASSIFY_WORKER", None)
+    def test_live_worker_appends_a_second_request_instead_of_refusing(self):  # was: test_live_worker_blocks_a_second_run (409 "already in progress")
+        self.seed(self.row("a"), self.row("b", name="b.pdf"))
         self.doggs.RECLASSIFY_STATE.update(state="running")
         self.doggs.RECLASSIFY_WORKER = FakeWorker(alive=True)
+        self.doggs.MANUAL_QUEUE.append({"id": "a", "name": "a.pdf", "path": "", "state": "running"})
         with patch.object(self.doggs.threading, "Thread") as thread, patch.object(self.doggs.shutil, "which", return_value="/usr/bin/claude"):
-            self.assertEqual(409, self.client.post("/api/reclassify", json={"ids": ["a"], "confirm": True, "expected_count": 1}).status_code)
-        thread.assert_not_called()
+            response = self.client.post("/api/reclassify", json={"ids": ["b"], "confirm": True, "expected_count": 1})
+        self.assertEqual(200, response.status_code); self.assertTrue(response.get_json()["queued"])
+        thread.assert_not_called()  # the running worker takes the new document
+        self.assertEqual([("a", "running"), ("b", "waiting")], [(i["id"], i["state"]) for i in self.doggs.MANUAL_QUEUE])
 
     def test_worker_exit_without_final_state_resets_running(self):
         self.seed(self.row("a"))
@@ -173,6 +180,22 @@ class ReclassifyTests(unittest.TestCase):
         self.assertEqual("error", self.doggs.RECLASSIFY_STATE["state"]); self.assertFalse(self.doggs.reclassify_running())
 
     # --- writing results -------------------------------------------------------------------
+    def test_second_manual_request_while_worker_runs_is_appended_and_both_run(self):
+        self.seed(self.row("a"), self.row("b", name="b.pdf"))
+        import threading as real_threading
+        first_started, gate, done = real_threading.Event(), real_threading.Event(), []
+        def slow_reclassify(row_id, extractor=None, allow_ocr=False, notes=None, automatic=False):
+            first_started.set(); gate.wait(5); done.append(row_id); return ""
+        with patch.object(self.doggs, "reclassify_one", side_effect=slow_reclassify), patch.object(self.doggs.shutil, "which", return_value="/usr/bin/claude"):
+            first = self.client.post("/api/reclassify", json={"ids": ["a"], "confirm": True, "expected_count": 1})
+            self.assertTrue(first_started.wait(5))  # the worker is busy with "a"
+            second = self.client.post("/api/reclassify", json={"ids": ["b"], "confirm": True, "expected_count": 1})
+            self.assertEqual(200, second.status_code); self.assertTrue(second.get_json()["queued"])
+            gate.set(); self.doggs.RECLASSIFY_WORKER.join(5)
+        self.assertEqual(["a", "b"], done)
+        self.assertEqual("complete", self.doggs.RECLASSIFY_STATE["state"]); self.assertEqual(2, self.doggs.RECLASSIFY_STATE["ok"])
+        self.assertEqual([], self.doggs.MANUAL_QUEUE)
+
     def test_success_goes_through_pipeline_and_keeps_file(self):
         self.seed(self.row("a", tokens="old-tag", tags="mine"))
         self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path: self.good()))

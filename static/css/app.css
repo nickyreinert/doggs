@@ -450,6 +450,7 @@ input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 0; pa
 .pipeline-row.pipeline-stacked { flex-direction: column; align-items: flex-start; gap: 0; }
 .pipeline-stacked .pipeline-path { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; font-size: 11px; }
 .pipeline-empty { list-style: none; margin-left: -18px; color: var(--text-3); }
+.pipeline-heading { list-style: none; margin: 8px 0 2px -18px; font-weight: 600; color: var(--text-2); }
 .pipeline-error { margin-top: 6px; color: var(--danger); }
 
 /* Settings dialog: fixed size, left navigation, only the content scrolls */

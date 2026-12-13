@@ -135,9 +135,11 @@ PIPELINE_STATE = {"processing": "", "last_scan": "", "last_error": "", "unsuppor
 FULL_SCAN_STATE = {}
 OCR_SCAN_STATE = {}
 NORMAL_SCAN_STATE = {}
-RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0, "queue": [], "queue_paths": [], "phase": "", "done": []}  # phase: current row's step; done: "fertig"/"fehlgeschlagen" per finished row
-RECLASSIFY_WORKER = None  # the thread running the current re-classify; "running" counts only while this thread is alive
-RECLASSIFY_LOCK = threading.Lock()
+RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0, "phase": "", "done": []}  # manual queue progress; phase: current document's step; done: "fertig"/"fehlgeschlagen" per finished document
+RECLASSIFY_WORKER = None  # the thread working through the manual queue; "running" counts only while this thread is alive
+MANUAL_QUEUE = []  # manual requests in order: {"id", "name", "path", "state": waiting|running|failed|unsupported}; classified documents leave it
+MANUAL_QUEUE_LOCK = threading.Lock()
+TEXT_LAYER_CACHE = {}  # (path, size, mtime) -> bool: the file has text without OCR; keeps status polls cheap
 
 def reclassify_running():
     """True only while the state says running AND its worker thread is alive. A stale "running" state blocks nothing."""
@@ -1066,6 +1068,9 @@ def process_llm_queue(now=None, extractor=None, run_id=None):
         with claude_usage.run(CLAUDE_USAGE_PATH, "queue", run_id, now=current_time()):
             for row in [row for row in read_rows() if row.get("llm_status") == LLM_PENDING and row.get("location") == "archive" and not row.get("is_duplicate")]:
                 if PIPELINE_STATE["paused"] or (CLASSIFY_BACKEND == "claude" and not claude_status(now)["automatic_allowed"]): break
+                # The manual queue classifies its own documents; one that was classified meanwhile is not pending any more.
+                fresh = next((item for item in read_rows() if item.get("id") == row["id"]), {})
+                if row["id"] in manual_open_ids() or fresh.get("llm_status") != LLM_PENDING: continue
                 # Report the document being classified like the inbox pipeline does (Processing list, first row). Only when no
                 # other file is being processed, so this never overwrites another worker's state; cleared again below.
                 path = str(file_path_for_row(row)); reporting = not PIPELINE_STATE["processing"]
@@ -1084,30 +1089,88 @@ def process_llm_queue(now=None, extractor=None, run_id=None):
     finally: QUEUE_LOCK.release()
     return done
 
-def run_reclassify(row_ids, extractor=None):
-    RECLASSIFY_STATE.update(state="running", current=0, total=len(row_ids), ok=0, failed=[], stop_requested=False, ocr_ran=0, phase="", done=[])
+def manual_open_ids():
+    """Ids of the documents waiting or running in the manual queue. The automatic run leaves them to the manual worker."""
+    with MANUAL_QUEUE_LOCK: return {item["id"] for item in MANUAL_QUEUE if item["state"] in {"waiting", "running"}}
+
+def enqueue_manual(row_ids, rows_by_id, extractor=None, start=True):
+    """Append documents to the manual queue. Never refused: while a worker runs (and is not stopping) the documents join its
+    queue; otherwise a new batch starts and, with `start`, a worker thread runs it. Returns True when they joined a running worker."""
+    global RECLASSIFY_WORKER
+    with MANUAL_QUEUE_LOCK:
+        appending = reclassify_running() and not RECLASSIFY_STATE["stop_requested"]
+        if not appending:
+            MANUAL_QUEUE.clear()  # finished documents of the previous batch leave the list here
+            RECLASSIFY_STATE.update(state="running", current=0, total=0, ok=0, failed=[], stop_requested=False, ocr_ran=0, phase="", done=[])
+        open_before = {item["id"] for item in MANUAL_QUEUE if item["state"] in {"waiting", "running"}}
+        added = []
+        for row_id in row_ids:
+            if row_id in open_before: continue  # already waiting or running: one classification is enough
+            row = rows_by_id.get(row_id)
+            supported = row is not None and Path(row.get("stored_path", "")).suffix.lower() in SUPPORTED_FORMATS
+            added.append({"id": row_id, "name": Path(row["stored_path"]).name if row else row_id,
+                          "path": str(file_path_for_row(row)) if row else "", "state": "waiting" if supported or row is None else "unsupported"})
+        MANUAL_QUEUE.extend(added)
+        RECLASSIFY_STATE["total"] += sum(1 for item in added if item["state"] == "waiting")
+        if start and not appending:
+            RECLASSIFY_WORKER = threading.Thread(target=process_manual_queue, args=(extractor,), daemon=True)
+            RECLASSIFY_WORKER.start()
+    return appending
+
+def process_manual_queue(extractor=None):
+    """The manual worker: classifies the manual queue in order with Claude, at any time of day. The night window and the daily
+    budget apply to the automatic run only. Ends when the queue is empty or a stop was requested. A worker replaced after a stop
+    exits without touching the state, so only the owner of RECLASSIFY_WORKER reports progress."""
+    global RECLASSIFY_WORKER
+    me = threading.current_thread()
+    with MANUAL_QUEUE_LOCK:
+        if RECLASSIFY_WORKER is not me:
+            if RECLASSIFY_WORKER is not None and RECLASSIFY_WORKER.is_alive(): return  # another worker owns the queue
+            RECLASSIFY_WORKER = me  # called directly (run_reclassify, tests): this thread takes the queue
     try:
         with claude_usage.run(CLAUDE_USAGE_PATH, "manual_reclassify", now=current_time()):
-            for row_id in row_ids:
-                if RECLASSIFY_STATE["stop_requested"]:
-                    RECLASSIFY_STATE["state"] = "cancelled"; return
-                RECLASSIFY_STATE["phase"] = ""
-                try: reason = reclassify_one(row_id, extractor, allow_ocr=True)
+            while True:
+                with MANUAL_QUEUE_LOCK:
+                    if RECLASSIFY_WORKER is not me: return
+                    if RECLASSIFY_STATE["stop_requested"]:
+                        MANUAL_QUEUE[:] = [entry for entry in MANUAL_QUEUE if entry["state"] != "waiting"]
+                        RECLASSIFY_STATE["state"] = "cancelled"; return
+                    item = next((entry for entry in MANUAL_QUEUE if entry["state"] == "waiting"), None)
+                    if item is None:
+                        RECLASSIFY_STATE["state"] = "complete"; return
+                    item["state"] = "running"; RECLASSIFY_STATE["phase"] = ""
+                try: reason = reclassify_one(item["id"], extractor, allow_ocr=True)
                 except Exception as exc:
-                    log.exception("Re-classification failed for %s", row_id); reason = str(exc) or exc.__class__.__name__
-                if reason: RECLASSIFY_STATE["failed"].append({"id": row_id, "reason": reason})
-                else: RECLASSIFY_STATE["ok"] += 1
-                RECLASSIFY_STATE["done"].append("fehlgeschlagen" if reason else "fertig")
-                RECLASSIFY_STATE["current"] += 1
-            RECLASSIFY_STATE["state"] = "complete"
+                    log.exception("Re-classification failed for %s", item["id"]); reason = str(exc) or exc.__class__.__name__
+                with MANUAL_QUEUE_LOCK:
+                    if RECLASSIFY_WORKER is not me: return
+                    if reason:
+                        item["state"] = "failed"; RECLASSIFY_STATE["failed"].append({"id": item["id"], "reason": reason})
+                    else:
+                        MANUAL_QUEUE[:] = [entry for entry in MANUAL_QUEUE if entry is not item]  # classified: leaves the list
+                        RECLASSIFY_STATE["ok"] += 1
+                    RECLASSIFY_STATE["done"].append("fehlgeschlagen" if reason else "fertig")
+                    RECLASSIFY_STATE["current"] += 1; RECLASSIFY_STATE["phase"] = ""
+                STATUS_CACHE["payload"] = None
     except Exception as exc:
-        log.exception("Re-classification failed"); RECLASSIFY_STATE.update(state="error", failed=RECLASSIFY_STATE["failed"] + [{"id": "", "reason": str(exc)}])
+        log.exception("Re-classification failed")
+        with MANUAL_QUEUE_LOCK:
+            if RECLASSIFY_WORKER is me: RECLASSIFY_STATE.update(state="error", failed=RECLASSIFY_STATE["failed"] + [{"id": "", "reason": str(exc)}])
     finally:
-        # Any exit that did not set a final state (BaseException, early return) must not leave "running" behind.
-        if RECLASSIFY_STATE["state"] == "running":
-            RECLASSIFY_STATE.update(state="error", failed=RECLASSIFY_STATE["failed"] + [{"id": "", "reason": "re-classification ended unexpectedly"}])
-        RECLASSIFY_STATE["phase"] = ""
+        with MANUAL_QUEUE_LOCK:
+            if RECLASSIFY_WORKER is me:
+                # Any exit that did not set a final state (BaseException, early return) must not leave "running" behind.
+                if RECLASSIFY_STATE["state"] == "running":
+                    RECLASSIFY_STATE.update(state="error", failed=RECLASSIFY_STATE["failed"] + [{"id": "", "reason": "re-classification ended unexpectedly"}])
+                MANUAL_QUEUE[:] = [entry for entry in MANUAL_QUEUE if entry["state"] in {"failed", "unsupported"}]
+                RECLASSIFY_STATE.update(phase="", stop_requested=False)
+                RECLASSIFY_WORKER = None
         STATUS_CACHE["payload"] = None
+
+def run_reclassify(row_ids, extractor=None):
+    """Queue documents and work the manual queue on this thread (direct calls and tests; requests start a worker thread instead)."""
+    enqueue_manual(row_ids, {row["id"]: row for row in read_rows()}, extractor, start=False)
+    process_manual_queue(extractor)
 
 def run_bulk_rescan(row_ids):
     RESCAN_STATE.update(state="running", current=0, total=len(row_ids), processing="", error="")
@@ -1171,7 +1234,7 @@ def process_file(path, adopt=False):
         rows = read_rows(); original = find_original(rows, file_hash)
         if original: store_duplicate(path, file_hash, rows, original); return
     now = current_time()
-    PIPELINE_STATE["step"] = "OCR läuft" if OCR_AUTO and path.suffix.lower() in IMAGE_FORMATS | {".pdf"} else "Text wird gelesen"
+    PIPELINE_STATE["step"] = "OCR läuft" if OCR_AUTO and path.suffix.lower() in IMAGE_FORMATS | {".pdf"} else ""
     text, source, pdf_metadata, pdf_date, ocr_part = document_content_ex(path, ocr=OCR_AUTO)
     metadata_text = " ".join(pdf_metadata[key] for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if pdf_metadata.get(key))
     analysis_text = f"{metadata_text} {text}".strip()
@@ -1439,6 +1502,62 @@ def incoming_files(pack=True):
             path = root_path / name
             (files if path.suffix.lower() in SUPPORTED_FORMATS else unsupported).append(path if path.suffix.lower() in SUPPORTED_FORMATS else str(path))
     return files, sorted(unsupported)
+
+def has_text_layer(path):
+    """Whether the file already has text without OCR. Cached per file size and time, because status polls call this often."""
+    try: stat = path.stat()
+    except OSError: return False
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    if key not in TEXT_LAYER_CACHE:
+        if len(TEXT_LAYER_CACHE) > 2000: TEXT_LAYER_CACHE.clear()
+        try: text = document_content(path, ocr=False)[0]
+        except Exception: text = ""
+        TEXT_LAYER_CACHE[key] = len(text.strip()) >= 20
+    return TEXT_LAYER_CACHE[key]
+
+def needs_ocr(path, row=None):
+    """Images and PDFs without readable text wait for OCR. A stored OCR text (row) counts as text."""
+    if path.suffix.lower() not in IMAGE_FORMATS | {".pdf"}: return False
+    if row is not None and len(row.get("ocr_text", "").strip()) >= 20: return False
+    return not has_text_layer(path)
+
+def manual_backlog(rows):
+    """Manual list of the Processing view: the running document first, then the waiting ones in request order, then the ones
+    that failed or are unsupported."""
+    rows_by_id = {row["id"]: row for row in rows}
+    with MANUAL_QUEUE_LOCK: items = [dict(item) for item in MANUAL_QUEUE]
+    rank = {"running": 0, "waiting": 1, "failed": 2, "unsupported": 3}
+    out = []
+    for item in sorted(items, key=lambda entry: rank[entry["state"]]):
+        row = rows_by_id.get(item["id"])
+        ocr = row is not None and needs_ocr(file_path_for_row(row), row)
+        if item["state"] == "running": stage = RECLASSIFY_STATE.get("phase") or ("OCR läuft" if ocr else "wird klassifiziert")
+        elif item["state"] == "waiting": stage = "wartet auf OCR" if ocr else "wartet auf Klassifizierung"
+        else: stage = "fehlgeschlagen" if item["state"] == "failed" else "nicht unterstützt"
+        out.append({"name": item["name"], "path": item["path"], "stage": stage, "list": "manual"})
+    return out
+
+def automatic_backlog(incoming, rows, seen):
+    """Automatic list of the Processing view: the file being processed, incoming files, the re-scan queue and archive documents
+    waiting for the night run. `seen` holds the paths the manual list already shows."""
+    out, seen = [], set(seen)
+    def add(name, path, stage):
+        if path in seen: return
+        seen.add(path); out.append({"name": name, "path": path, "stage": stage, "list": "automatic"})
+    if PIPELINE_STATE["processing"]:
+        add(PIPELINE_STATE["processing"], PIPELINE_STATE.get("processing_path") or PIPELINE_STATE["processing"],
+            "OCR läuft" if PIPELINE_STATE.get("step") == "OCR läuft" else "wird klassifiziert")
+    for path in sorted(incoming, key=safe_mtime):
+        add(path.name, str(path), "wartet auf OCR" if needs_ocr(path) else "wartet auf Klassifizierung")
+    scan_queue, scan_paths = RESCAN_STATE.get("queue", []), RESCAN_STATE.get("queue_paths", [])
+    if RESCAN_STATE["state"] in {"queued", "running"}:
+        for i in range(RESCAN_STATE["current"], len(scan_queue)):
+            path = scan_paths[i] if i < len(scan_paths) else scan_queue[i]
+            add(scan_queue[i], path, "OCR läuft" if i == RESCAN_STATE["current"] and RESCAN_STATE["processing"] else "wartet auf OCR")
+    for row in rows:
+        if row.get("llm_status") == LLM_PENDING and row.get("location") == "archive" and not row.get("is_duplicate"):
+            add(Path(row.get("stored_path", "")).name, str(file_path_for_row(row)), "wartet auf Klassifizierung")
+    return out
 
 def safe_mtime(path):
     try: return path.stat().st_mtime
@@ -2179,37 +2298,16 @@ def api_status():
         ocr_languages = []
     waiting = []
     listed, unsupported = incoming_files(pack=False)
-    current_name, current_path = PIPELINE_STATE["processing"], PIPELINE_STATE.get("processing_path", "")
+    current_name = PIPELINE_STATE["processing"]
     for path in sorted(listed, key=safe_mtime):
         try: size = path.stat().st_size
         except OSError: continue  # Moved by the pipeline while listing.
         waiting.append({"name": path.name, "path": str(path), "size": size, "state": "processing" if path.name == current_name else "waiting"})
-    # Backlog for the footer ("Processing"): the file being processed first with its current step, then the rest of the inbox,
-    # the re-scan queue, the re-classify run and the archive documents waiting for classification. One row per document, full path.
-    backlog, seen = [], set()
-    if current_name:
-        # The pipeline may already have moved the file out of the inbox, so the current file is listed from the state, not the folder.
-        backlog.append({"name": current_name, "path": current_path or current_name, "state": PIPELINE_STATE.get("step") or "wird verarbeitet"}); seen.add(current_path or current_name)
-    for item in waiting:
-        if item["state"] == "processing": continue
-        backlog.append({"name": item["name"], "path": item["path"], "state": "wartet"}); seen.add(item["path"])
-    scan_queue, scan_paths = RESCAN_STATE.get("queue", []), RESCAN_STATE.get("queue_paths", [])
-    if RESCAN_STATE["state"] in {"queued", "running"}:
-        for i in range(RESCAN_STATE["current"], len(scan_queue)):
-            path = scan_paths[i] if i < len(scan_paths) else scan_queue[i]
-            if path in seen: continue
-            backlog.append({"name": scan_queue[i], "path": path, "state": "Re-scan läuft" if i == RESCAN_STATE["current"] and RESCAN_STATE["processing"] else "wartet"}); seen.add(path)
-    run_queue, run_paths = RECLASSIFY_STATE.get("queue", []), RECLASSIFY_STATE.get("queue_paths", [])
-    if reclassify_running():
-        for i in range(RECLASSIFY_STATE["current"], len(run_queue)):
-            path = run_paths[i] if i < len(run_paths) and run_paths[i] else run_queue[i]
-            if path in seen: continue
-            backlog.append({"name": run_queue[i], "path": path, "state": (RECLASSIFY_STATE.get("phase") or "wird verarbeitet") if i == RECLASSIFY_STATE["current"] else "wartet"}); seen.add(path)
-    for row in read_rows():
-        if row.get("llm_status") != LLM_PENDING or row.get("location") != "archive" or row.get("is_duplicate"): continue
-        path = str(file_path_for_row(row))
-        if path in seen: continue
-        backlog.append({"name": Path(row.get("stored_path", "")).name, "path": path, "state": "wartet auf Klassifikation"}); seen.add(path)
+    # Processing view: two lists, manual (the user's re-classify requests) first, then automatic (inbox, re-scan, archive
+    # documents waiting for the night run). One row per document with its stage and full path.
+    rows = read_rows()
+    manual = manual_backlog(rows)
+    backlog = manual + automatic_backlog(listed, rows, {item["path"] for item in manual})
     payload = {
         **live_status_fields(),
         "ollama_connected": connected,
@@ -2429,24 +2527,17 @@ def reclassify_estimate_route():
 
 @app.post("/api/reclassify")
 def reclassify_route():
-    """Start re-classification of the selected documents. Needs `confirm: true` and the count the user saw (`expected_count`)."""
+    """Queue the selected documents for manual re-classification. Needs `confirm: true` and the count the user saw (`expected_count`).
+    Never refused because another run is going: the documents join the manual queue (`queued: true`)."""
     payload = request.get_json(silent=True) or {}
-    ids = resolve_reclassify_ids(read_rows(), payload.get("ids", []))
+    rows = read_rows()
+    ids = resolve_reclassify_ids(rows, payload.get("ids", []))
     if payload.get("confirm") is not True: return jsonify({"started": False, "message": "Confirmation required."}), 400
     if not ids: return jsonify({"started": False, "message": "No matching documents."}), 400
     if payload.get("expected_count") != len(ids): return jsonify({"started": False, "message": f"Selection changed: {len(ids)} documents instead of {payload.get('expected_count')}. Reopen the dialog."}), 409
     if CLASSIFY_BACKEND == "claude" and not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
-    global RECLASSIFY_WORKER
-    with RECLASSIFY_LOCK:
-        if reclassify_running(): return jsonify({"started": False, "message": "Re-classification already in progress."}), 409
-        rows_by_id = {row["id"]: row for row in read_rows()}
-        RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False, ocr_ran=0, phase="", done=[],
-                                queue=[Path(rows_by_id[row_id].get("stored_path", "")).name if row_id in rows_by_id else row_id for row_id in ids],
-                                queue_paths=[str(file_path_for_row(rows_by_id[row_id])) if row_id in rows_by_id else "" for row_id in ids])
-        # start() returns only once the thread is alive, so is_alive() is true for every later request until run_reclassify ends.
-        RECLASSIFY_WORKER = threading.Thread(target=run_reclassify, args=(ids,), daemon=True)
-        RECLASSIFY_WORKER.start()
-    return jsonify({"started": True, "count": len(ids), "budget": claude_status()})
+    queued = enqueue_manual(ids, {row["id"]: row for row in rows})
+    return jsonify({"started": True, "queued": queued, "count": len(ids), "budget": claude_status()})
 
 @app.post("/api/reclassify/stop")
 def reclassify_stop_route():

@@ -1109,7 +1109,7 @@ async function refreshStatus() {
       $('rcStatusText').textContent = uiText('rcProgress', { current: rc.current || 0, total: rc.total || 0, failed: rc.failed?.length || 0 });
       setTip($('rcStatus'), rc.failed?.length ? [...new Set(rc.failed.map(f => f.reason))].join('; ') : 'Re-classify progress');
     }
-    // Processing = the backlog: inbox, re-scan queue and the unfinished part of the re-classify run, one row per document with its phase and full path.
+    // Processing = the backlog: manual list (re-classify requests) first, then the automatic list; one row per document with its stage and full path.
     const rows = p.backlog || [];
     // Unsupported entries come as "path<TAB>reason" (see incoming_files in app.py).
     const unsupported = (p.unsupported || []).map(entry => { const [path, reason = ''] = String(entry).split('\t'); return { name: path.split(/[\\/]/).pop(), path, reason } });
@@ -1529,18 +1529,24 @@ function renderPipeline() {
   const processing = pipelineTab === 'processing';
   $('tabProcessing').setAttribute('aria-selected', String(processing));
   $('tabUnsupported').setAttribute('aria-selected', String(!processing));
-  // Processing rows (backlog, including the documents being processed) show the full path as selectable text on a second line, no tooltip.
-  const rows = processing ? pipelineRows.processing.map(r => {
+  // Processing: two lists with a heading each, "Manuell" first. Each row shows name and stage, then the full path as selectable text.
+  const processingRow = r => {
     const li = document.createElement('li'), name = document.createElement('span'), path = document.createElement('span');
     li.className = 'pipeline-row pipeline-stacked'; name.className = 'pipeline-name'; path.className = 'pipeline-path';
-    name.textContent = r.name + ' · ' + r.state; path.textContent = r.path; li.append(name, path); return li;
+    name.textContent = r.name + ' · ' + r.stage; path.textContent = r.path; li.append(name, path); return li;
+  };
+  const rows = processing ? [['manual', 'pipelineHeadingManual'], ['automatic', 'pipelineHeadingAutomatic']].flatMap(([list, heading]) => {
+    const head = document.createElement('li'), listed = pipelineRows.processing.filter(r => r.list === list);
+    head.className = 'pipeline-heading'; head.textContent = uiText(heading);
+    const items = listed.length ? listed.map(processingRow) : [Object.assign(document.createElement('li'), { className: 'pipeline-empty', textContent: uiText('pipelineEmpty') })];
+    return [head, ...items];
   }) : pipelineRows.unsupported.map(u => {
     const li = document.createElement('li'), name = document.createElement('span'), path = document.createElement('span');
     li.className = 'pipeline-row'; name.className = 'pipeline-name'; path.className = 'pipeline-path';
     name.textContent = u.name; path.textContent = u.path; li.append(name, path);
     setTip(li, u.reason ? uiText('unsupportedReason', { reason: u.reason }) : u.path); return li;
   });
-  if (!rows.length) { const li = document.createElement('li'); li.className = 'pipeline-empty'; li.textContent = uiText(processing ? 'emptyProcessing' : 'emptyUnsupported'); rows.push(li) }
+  if (!rows.length) { const li = document.createElement('li'); li.className = 'pipeline-empty'; li.textContent = uiText('emptyUnsupported'); rows.push(li) }
   $('pipelineList').replaceChildren(...rows);
   $('pipelineError').textContent = pipelineRows.error;
 }
