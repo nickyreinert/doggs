@@ -1076,13 +1076,8 @@ async function removeSelectedDocument() {
   if (nextId) syncUrl(true);
 }
 
-// Which Ollama role (if any) the footer should show; '' means hide the item completely.
-function ollamaFooterRole(s) {
-  if ((s.classify_backend || 'claude') === 'ollama') return uiText('ollamaRoleLocalLlm');
-  return s.embeddings_enabled ? uiText('ollamaRoleSearch') : '';
-}
-// 'Claude Haiku 4.5' -> 'Haiku'
-function shortModel(name) { return String(name).replace(/^claude[\s-]*/i, '').replace(/[\s-]*\d[\d.\-]*.*$/, '') || String(name); }
+// Footer: title bar (search, classifier, waiting and unsupported counts) and the expandable list with its Waiting / Unsupported tabs.
+let pipelineTab = 'waiting', pipelineRows = { waiting: [], unsupported: [], error: '' };
 
 async function refreshStatus() {
   try {
@@ -1091,58 +1086,41 @@ async function refreshStatus() {
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const s = await response.json(), p = s.pipeline;
     documentCount = s.document_count || 0;
-    // Footer rule: the classifier is always named in #modelStatus. The Ollama item is shown ONLY when Ollama is used for something the owner enabled:
-    // the local classifier (classify_backend 'ollama') or search embeddings (embeddings_enabled). Claude/heuristics with embeddings off: no Ollama item at all.
-    const backend = s.classify_backend || 'claude', c = s.claude || {};
-    const ollamaRole = ollamaFooterRole(s);
-    $('ollamaItem').hidden = !ollamaRole;
-    if (ollamaRole) {
+    // "Search: Ollama" is shown only when Ollama is enabled for search (AI_MODE ollama); otherwise the item is hidden.
+    $('ollamaItem').hidden = !s.embeddings_enabled;
+    if (s.embeddings_enabled) {
       $('ollamaDot').className = 'dot ' + (s.ollama_connected ? 'ok' : 'warn');
-      $('ollamaStatus').textContent = uiText('ollamaItem', { role: ollamaRole });
-      setTip($('ollamaItem'), uiText('ollamaTip', { role: ollamaRole, state: s.ollama_connected ? uiText('ollamaConnected') : s.error || uiText('ollamaUnavailable') }));
+      setTip($('ollamaItem'), uiText('ollamaTip', { role: uiText('ollamaRoleSearch'), state: s.ollama_connected ? uiText('ollamaConnected') : s.error || uiText('ollamaUnavailable') }));
     }
-    if (backend === 'ollama') { $('modelStatus').textContent = uiText('backendLocalLlm', { model: s.model || '' }); setTip($('modelStatus'), uiText('backendLocalTip', { label: s.classify_backend_label || 'Local LLM (Ollama)', model: s.model || '' })); }
-    else if (backend === 'heuristic') { $('modelStatus').textContent = uiText('backendHeuristic'); setTip($('modelStatus'), uiText('backendHeuristicTip')); }
-    else {
-      $('modelStatus').textContent = uiText('claudeShort', { model: shortModel(c.model || s.classify_backend_label || 'Claude Haiku').toLowerCase() });
-      setTip($('modelStatus'), c.model ? uiText('claudeTip', { model: c.model, state: c.automatic_allowed ? 'automatic runs are on' : c.budget_exhausted ? 'budget used up today' : 'automatic runs start at ' + c.night_start, start: c.night_start, end: c.night_end, spent: Number(c.spent_eur).toFixed(2), budget: Number(c.daily_budget_eur).toFixed(2) }) : '');
-    }
+    // "Classify: Haiku" for the Claude backend, otherwise the name of the active backend.
+    const backend = s.classify_backend || 'claude', c = s.claude || {};
+    $('classifyStatus').textContent = uiText('classifyLabel', { label: backend === 'claude' ? 'Haiku' : s.classify_backend_label || backend });
+    if (backend === 'ollama') setTip($('classifyStatus'), uiText('backendLocalTip', { label: s.classify_backend_label || 'Local LLM (Ollama)', model: s.model || '' }));
+    else if (backend === 'heuristic') setTip($('classifyStatus'), uiText('backendHeuristicTip'));
+    else setTip($('classifyStatus'), c.model ? uiText('claudeTip', { model: c.model, state: c.automatic_allowed ? 'automatic runs are on' : c.budget_exhausted ? 'budget used up today' : 'automatic runs start at ' + c.night_start, start: c.night_start, end: c.night_end, spent: Number(c.spent_eur).toFixed(2), budget: Number(c.daily_budget_eur).toFixed(2) }) : '');
     const rescan = s.rescan || {};
     const rescanActive = ['queued', 'running'].includes(rescan.state);
-    const rescanProgress = rescanActive ? ' · re-scan ' + rescan.current + '/' + rescan.total : '';
-    const pauseState = p.paused ? (p.processing || rescan.processing ? ' · finishing' : ' · paused') : '';
-    $('pipelineCount').textContent = p.waiting_count + ' waiting' + pauseState + (!p.paused && p.processing ? ' · ' + p.processing : '') + rescanProgress;
     $('pausePipelineLabel').textContent = uiText(p.paused ? 'resumePipeline' : 'pausePipeline');
     $('stopScan').hidden = !rescanActive;
-    const rc = s.reclassify || {}, rcRunning = rc.state === 'running', rcQueue = rc.queue || [];
+    const rc = s.reclassify || {}, rcRunning = rc.state === 'running';
     $('rcStatus').hidden = !rcRunning;
     $('reclassifyStop').hidden = !rcRunning;
     if (rcRunning) {
       $('rcStatusText').textContent = uiText('rcProgress', { current: rc.current || 0, total: rc.total || 0, failed: rc.failed?.length || 0 });
       setTip($('rcStatus'), rc.failed?.length ? [...new Set(rc.failed.map(f => f.reason))].join('; ') : 'Re-classify progress');
     }
-    // Journal: every document in the pipeline (inbox, re-scan queue, re-classify queue), one row each, with its state.
-    const journal = [];
-    p.waiting.forEach(x => journal.push({ name: x.name, state: x.state === 'processing' ? 'in Verarbeitung' : 'in Warteschlange' }));
-    const rescanRest = rescanActive ? (rescan.queue || []).slice(rescan.current) : [];
-    rescanRest.forEach((name, i) => journal.push({ name, state: i === 0 && rescan.processing ? 'in Verarbeitung' : 'in Warteschlange' }));
-    // Re-classify: the running run's list, with finished rows (fertig / fehlgeschlagen) from `done`, the current row's phase from `phase`, the rest queued.
-    const rcDone = rc.done || [];
-    const rcRows = rcRunning ? rcQueue.slice(rc.current || 0) : [];
-    if (rcRunning) rcQueue.forEach((name, i) => journal.push({ name, state: i < (rc.current || 0) ? (rcDone[i] || 'fertig') : i === (rc.current || 0) ? (rc.phase || 'wird klassifiziert') : 'in Warteschlange' }));
-    // Backlog = everything still in the pipeline; all done when nothing waits; unsupported files are shown when nothing else is left.
-    const unsupported = p.unsupported || [];
-    const backlog = p.waiting_count + rescanRest.length + rcRows.length;
-    $('extractionStatus').textContent = backlog ? 'Backlog: ' + backlog : unsupported.length ? 'Unsupported: ' + unsupported.length : 'All done';
-    setTip($('extractionStatus'), 'Documents still in the pipeline: inbox, re-scan and re-classify. Unsupported files stay in the inbox until they are fixed or moved.');
-    const items = journal.slice(0, 50).map(({ name, state }) => { const li = document.createElement('li'); li.textContent = name + ' · ' + state; return li });
-    if (journal.length > 50) { const li = document.createElement('li'); li.textContent = '… ' + (journal.length - 50) + ' more'; items.push(li) }
-    if (!items.length) { const li = document.createElement('li'); li.textContent = 'Nothing waiting.'; items.push(li) }
-    $('pipelineList').replaceChildren(...items);
-    $('pipelineError').textContent = rescan.error || p.last_error || (unsupported.length ? 'Unsupported files left in the incoming folder: ' + unsupported.slice(0, 5).join(', ') + (unsupported.length > 5 ? ' …' : '') : '');
+    // Waiting = the backlog: inbox, re-scan queue and the unfinished part of the re-classify run, one row per document with its phase and full path.
+    const rows = p.backlog || [];
+    // Unsupported entries come as "path<TAB>reason" (see incoming_files in app.py).
+    const unsupported = (p.unsupported || []).map(entry => { const [path, reason = ''] = String(entry).split('\t'); return { name: path.split(/[\\/]/).pop(), path, reason } });
+    $('waitingTab').textContent = uiText('waitingLabel', { n: rows.length });
+    $('unsupportedTab').textContent = uiText('unsupportedLabel', { n: unsupported.length });
+    pipelineRows = { waiting: rows, unsupported, error: rescan.error || p.last_error || '' };
+    renderPipeline();
   } catch {
     // Status unknown: do not guess about Ollama, keep it hidden.
-    $('ollamaItem').hidden = true; $('modelStatus').textContent = uiText('statusUnavailable'); $('pipelineCount').textContent = '–';
+    $('ollamaItem').hidden = true; $('classifyStatus').textContent = uiText('statusUnavailable');
+    $('waitingTab').textContent = 'Waiting: –'; $('unsupportedTab').textContent = 'Unsupported: –';
     $('rcStatus').hidden = true;
     return null;
   }
@@ -1547,11 +1525,37 @@ async function removeTagAlias(tag) {
   refresh();
 }
 
-function togglePipeline() {
-  const open = $('pipeline').classList.toggle('open'), b = $('pipelineToggle');
+function renderPipeline() {
+  const waiting = pipelineTab === 'waiting';
+  $('tabWaiting').setAttribute('aria-selected', String(waiting));
+  $('tabUnsupported').setAttribute('aria-selected', String(!waiting));
+  const rows = waiting ? pipelineRows.waiting.map(r => {
+    const li = document.createElement('li'); li.textContent = r.name + ' · ' + r.state; setTip(li, r.path); return li;
+  }) : pipelineRows.unsupported.map(u => {
+    const li = document.createElement('li'), name = document.createElement('span'), path = document.createElement('span');
+    li.className = 'pipeline-row'; name.className = 'pipeline-name'; path.className = 'pipeline-path';
+    name.textContent = u.name; path.textContent = u.path; li.append(name, path);
+    setTip(li, u.reason ? uiText('unsupportedReason', { reason: u.reason }) : u.path); return li;
+  });
+  if (!rows.length) { const li = document.createElement('li'); li.className = 'pipeline-empty'; li.textContent = uiText(waiting ? 'emptyWaiting' : 'emptyUnsupported'); rows.push(li) }
+  $('pipelineList').replaceChildren(...rows);
+  $('pipelineError').textContent = pipelineRows.error;
+}
+
+function setPipelineOpen(open) {
+  $('pipeline').classList.toggle('open', open);
   root.classList.toggle('pipeline-open', open);
+  $('footerTitle').setAttribute('aria-expanded', String(open));
+  const b = $('pipelineToggle');
   setTip(b, uiText(open ? 'pipelineCollapse' : 'pipelineExpand'));
-  b.setAttribute('aria-label', open ? 'Collapse pipeline' : 'Expand pipeline');
+  b.setAttribute('aria-label', open ? 'Collapse the footer' : 'Expand the footer');
+  b.setAttribute('aria-expanded', String(open));
+}
+
+function togglePipeline() { setPipelineOpen(!$('pipeline').classList.contains('open')) }
+
+// A tab opens the footer on that tab; a click on the rest of the title bar toggles it and keeps the last tab.
+function selectPipelineTab(tab) { pipelineTab = tab; renderPipeline(); setPipelineOpen(true) }
 }
 
 $('sidebarToggle').onclick = () => setSidebar(root.classList.contains('sidebar-closed'));
@@ -1562,7 +1566,9 @@ $('previewToggle').onclick = () => {
   if (f) openFile(f);
 };
 $('closePreview').onclick = () => setPreview(false);
-$('pipelineSummary').onclick = togglePipeline;
+$('footerTitle').onclick = e => { if (!e.target.closest('[data-tab]')) togglePipeline() };
+$('footerTitle').onkeydown = e => { if (e.target === $('footerTitle') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); togglePipeline() } };
+document.querySelectorAll('[data-tab]').forEach(b => { b.onclick = e => { e.stopPropagation(); selectPipelineTab(b.dataset.tab) } });
 $('query').oninput = e => { state.q = e.target.value.trim(); syncUrl(); clearTimeout(timer); timer = setTimeout(refresh, 250) };
 $('tagSearch').oninput = () => { renderTags(visibleTags); saveFilters() };
 $('tagAliasSearch').oninput = renderTagAliases;

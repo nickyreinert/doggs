@@ -135,9 +135,9 @@ PIPELINE_STATE = {"processing": "", "last_scan": "", "last_error": "", "unsuppor
 FULL_SCAN_STATE = {}
 OCR_SCAN_STATE = {}
 NORMAL_SCAN_STATE = {}
-RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0, "queue": [], "phase": "", "done": []}  # phase: current row's step; done: "fertig"/"fehlgeschlagen" per finished row
+RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0, "queue": [], "queue_paths": [], "phase": "", "done": []}  # phase: current row's step; done: "fertig"/"fehlgeschlagen" per finished row
 QUEUE_LOCK = threading.Lock()
-RESCAN_STATE = {"state": "idle", "current": 0, "total": 0, "processing": "", "queue": [], "stop_requested": False, "error": ""}
+RESCAN_STATE = {"state": "idle", "current": 0, "total": 0, "processing": "", "queue": [], "queue_paths": [], "stop_requested": False, "error": ""}
 SCHEDULE_STATE = {"last_interval": 0.0, "daily_runs": set()}
 
 def ensure_dirs():
@@ -1396,20 +1396,20 @@ def incoming_files(pack=True):
             if name.startswith(".") or any(is_within(directory, path) for directory in managed): continue
             if path.suffix.lower() in IWORK_FORMATS:
                 # Exactly what the scan will do, so the status view never shows a folder as waiting that the scan skips.
-                if reason := iwork_bundle_problem(path): unsupported.append(f"{name} ({reason})")
+                if reason := iwork_bundle_problem(path): unsupported.append(f"{path}\t{reason}")
                 elif not pack: files.append(path)
                 else:
                     try: packed = pack_iwork_bundle(path)
                     except OSError as exc: log.warning("Could not pack iWork package %s: %s", path, exc); packed = None
                     if packed: files.append(packed)
-                    else: unsupported.append(f"{name} (iWork package folder could not be packed)")
+                    else: unsupported.append(f"{path}\tiWork package folder could not be packed")
                 continue
             kept.append(name)
         directories[:] = kept if RECURSIVE_SCAN else []
         for name in names:
             if name.startswith(".") or name.startswith("~$"): continue
             path = root_path / name
-            (files if path.suffix.lower() in SUPPORTED_FORMATS else unsupported).append(path if path.suffix.lower() in SUPPORTED_FORMATS else name)
+            (files if path.suffix.lower() in SUPPORTED_FORMATS else unsupported).append(path if path.suffix.lower() in SUPPORTED_FORMATS else str(path))
     return files, sorted(unsupported)
 
 def safe_mtime(path):
@@ -2117,7 +2117,7 @@ def live_status_fields():
 def api_status():
     """Report local service configuration without making Ollama a dependency."""
     now = time.monotonic()
-    if STATUS_CACHE["payload"] and now - STATUS_CACHE["checked_at"] < 15 and RESCAN_STATE["state"] not in {"queued", "running"}:
+    if STATUS_CACHE["payload"] and now - STATUS_CACHE["checked_at"] < 15 and RESCAN_STATE["state"] not in {"queued", "running"} and RECLASSIFY_STATE["state"] != "running":
         return jsonify({**STATUS_CACHE["payload"], **live_status_fields()})
 
     available, error = [], ""
@@ -2142,7 +2142,17 @@ def api_status():
     for path in sorted(listed, key=safe_mtime):
         try: size = path.stat().st_size
         except OSError: continue  # Moved by the pipeline while listing.
-        waiting.append({"name": path.name, "size": size, "state": "processing" if path.name == PIPELINE_STATE["processing"] else "waiting"})
+        waiting.append({"name": path.name, "path": str(path), "size": size, "state": "processing" if path.name == PIPELINE_STATE["processing"] else "waiting"})
+    # Backlog for the footer: inbox, then the unfinished part of the re-scan and re-classify runs, one row per document with its phase and full path.
+    backlog = [{"name": item["name"], "path": item["path"], "state": "wird verarbeitet" if item["state"] == "processing" else "wartet"} for item in waiting]
+    scan_queue, scan_paths = RESCAN_STATE.get("queue", []), RESCAN_STATE.get("queue_paths", [])
+    if RESCAN_STATE["state"] in {"queued", "running"}:
+        for i in range(RESCAN_STATE["current"], len(scan_queue)):
+            backlog.append({"name": scan_queue[i], "path": scan_paths[i] if i < len(scan_paths) else scan_queue[i], "state": "Re-scan läuft" if i == RESCAN_STATE["current"] and RESCAN_STATE["processing"] else "wartet"})
+    run_queue, run_paths = RECLASSIFY_STATE.get("queue", []), RECLASSIFY_STATE.get("queue_paths", [])
+    if RECLASSIFY_STATE["state"] == "running":
+        for i in range(RECLASSIFY_STATE["current"], len(run_queue)):
+            backlog.append({"name": run_queue[i], "path": run_paths[i] if i < len(run_paths) and run_paths[i] else run_queue[i], "state": (RECLASSIFY_STATE.get("phase") or "wird verarbeitet") if i == RECLASSIFY_STATE["current"] else "wartet"})
     payload = {
         **live_status_fields(),
         "ollama_connected": connected,
@@ -2153,7 +2163,7 @@ def api_status():
         "error": error,
         "ocr_language": OCR_LANG,
         "ocr_available": all(language in ocr_languages for language in OCR_LANGS),
-        "pipeline": {"waiting": waiting[:30], "waiting_count": len(waiting), "schedule": read_settings()["schedule"], **PIPELINE_STATE, "unsupported": unsupported, "unsupported_count": len(unsupported)},
+        "pipeline": {"waiting": waiting, "waiting_count": len(waiting), "backlog": backlog, "schedule": read_settings()["schedule"], **PIPELINE_STATE, "unsupported": unsupported, "unsupported_count": len(unsupported)},
         "reclassify": RECLASSIFY_STATE,
         "rescan": RESCAN_STATE,
     }
@@ -2180,7 +2190,7 @@ def api_rescan():
         rows = [row for row in rows if row["id"] in wanted]
         if not rows: return jsonify({"started": False, "message": "None of the selected documents exist."}), 404
     row_ids = [row["id"] for row in rows]
-    RESCAN_STATE.update(state="queued", current=0, total=len(row_ids), processing="", queue=[Path(row["stored_path"]).name for row in rows], stop_requested=False, error="")
+    RESCAN_STATE.update(state="queued", current=0, total=len(row_ids), processing="", queue=[Path(row["stored_path"]).name for row in rows], queue_paths=[str(file_path_for_row(row)) for row in rows], stop_requested=False, error="")
     STATUS_CACHE["payload"] = None
     threading.Thread(target=run_bulk_rescan, args=(row_ids,), daemon=True).start()
     return jsonify({"started": True})
@@ -2370,8 +2380,10 @@ def reclassify_route():
     if payload.get("expected_count") != len(ids): return jsonify({"started": False, "message": f"Selection changed: {len(ids)} documents instead of {payload.get('expected_count')}. Reopen the dialog."}), 409
     if RECLASSIFY_STATE["state"] == "running": return jsonify({"started": False, "message": "Re-classification already in progress."}), 409
     if CLASSIFY_BACKEND == "claude" and not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
-    names = {row["id"]: Path(row.get("stored_path", "")).name for row in read_rows()}
-    RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False, ocr_ran=0, queue=[names.get(row_id, row_id) for row_id in ids])
+    rows_by_id = {row["id"]: row for row in read_rows()}
+    RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False, ocr_ran=0,
+                            queue=[Path(rows_by_id[row_id].get("stored_path", "")).name if row_id in rows_by_id else row_id for row_id in ids],
+                            queue_paths=[str(file_path_for_row(rows_by_id[row_id])) if row_id in rows_by_id else "" for row_id in ids])
     threading.Thread(target=run_reclassify, args=(ids,), daemon=True).start()
     return jsonify({"started": True, "count": len(ids), "budget": claude_status()})
 
