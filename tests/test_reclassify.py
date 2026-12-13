@@ -199,6 +199,17 @@ class ReclassifyTests(unittest.TestCase):
         self.assertEqual(row["extraction_method"], self.doggs.current_extraction_method())
         self.assertRegex(row["extracted_at"], r"^\d{4}-\d\d-\d\dT[\d:]+[+-]\d\d:\d\d$")
 
+    def test_classified_date_replaces_old_prefix_and_year_folder(self):
+        self.seed(self.row("a", year="2024", name="2024-11-27_rechnung-frankfurt.pdf", date="2024-11-27"))
+        fake = {"controlled": True, "tags": ["invoice", "deutsch"], "slug": "vml-gehaltsabrechnung", "summary": "Gehaltsabrechnung.",
+                "category": "invoice", "date": "2025-01-28"}
+        self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path=None: dict(fake)))
+        row = self.doggs.read_rows()[0]
+        self.assertEqual(("2025-01-28", "2025"), (row["date"], row["year"]))
+        self.assertEqual("2025/2025-01-28_vml-gehaltsabrechnung.pdf", row["stored_path"])
+        self.assertTrue((self.archive / row["stored_path"]).is_file())
+        self.assertFalse((self.archive / "2024" / "2024-11-27_rechnung-frankfurt.pdf").exists())
+
     def test_failed_reclassify_keeps_old_marker(self):
         self.seed(self.row("a"))
         self.doggs.reclassify_one("a", extractor=lambda text, path=None: {})
