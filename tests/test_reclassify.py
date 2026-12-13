@@ -210,6 +210,27 @@ class ReclassifyTests(unittest.TestCase):
         self.assertTrue((self.archive / row["stored_path"]).is_file())
         self.assertFalse((self.archive / "2024" / "2024-11-27_rechnung-frankfurt.pdf").exists())
 
+    def test_reclassify_updates_automatic_display_title_to_new_date(self):
+        self.seed(self.row("a", year="2024", name="2024-11-27_rechnung-frankfurt.pdf", date="2024-11-27", display_title="2024-11"))
+        fake = {"controlled": True, "tags": ["invoice", "deutsch"], "slug": "vml-gehaltsabrechnung", "summary": "Gehaltsabrechnung.",
+                "category": "invoice", "date": "2025-01-28"}
+        self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path=None: dict(fake)))
+        row = self.doggs.read_rows()[0]
+        self.assertEqual("2025/2025-01-28_vml-gehaltsabrechnung.pdf", row["stored_path"])
+        self.assertEqual("2025-01-28", row["display_title"])
+        self.assertEqual("auto", row["title_source"])
+
+    def test_reclassify_keeps_manual_display_title(self):
+        self.seed(self.row("a", year="2024", name="2024-11-27_rechnung-frankfurt.pdf", date="2024-11-27"))
+        self.assertEqual(200, self.client.post("/api/file/a", json={"display_title": "Meine Gehaltsabrechnung"}).status_code)
+        fake = {"controlled": True, "tags": ["invoice", "deutsch"], "slug": "vml-gehaltsabrechnung", "summary": "Gehaltsabrechnung.",
+                "category": "invoice", "date": "2025-01-28"}
+        self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path=None: dict(fake)))
+        row = self.doggs.read_rows()[0]
+        self.assertEqual("2025-01-28_vml-gehaltsabrechnung.pdf", Path(row["stored_path"]).name)
+        self.assertEqual("Meine Gehaltsabrechnung", row["display_title"])
+        self.assertEqual("manual", row["title_source"])
+
     def test_failed_reclassify_keeps_old_marker(self):
         self.seed(self.row("a"))
         self.doggs.reclassify_one("a", extractor=lambda text, path=None: {})

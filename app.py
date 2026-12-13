@@ -116,7 +116,7 @@ BROWSER_VIEWABLE = {".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", "
 THUMBNAIL_FORMATS = {".pdf", ".xps", ".oxps", *IMAGE_FORMATS, *IWORK_FORMATS, *OFFICE_FORMATS}
 LLM_SOURCE_LINES = int(os.getenv("LLM_SOURCE_LINES", "80"))
 DEFAULT_CATEGORIES = ["financial-document", "invoice", "incoming", "outgoing", "banking", "tax-office", "insurance", "contract", "personal", "misc"]
-FIELDNAMES = ["id", "file_hash", "original_name", "stored_path", "location", "date", "year", "slug", "classification", "category", "category_source", "rule_name", "rule_reason", "summary", "tokens", "removed_tags", "tags", "ocr_text", "is_duplicate", "duplicate_of", "pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer", "source", "created_at", "display_title", "llm_status", "extraction_method", "extracted_at", "classification_version"]
+FIELDNAMES = ["id", "file_hash", "original_name", "stored_path", "location", "date", "year", "slug", "classification", "category", "category_source", "rule_name", "rule_reason", "summary", "tokens", "removed_tags", "tags", "ocr_text", "is_duplicate", "duplicate_of", "pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer", "source", "created_at", "display_title", "title_source", "llm_status", "extraction_method", "extracted_at", "classification_version"]
 STOP_TAGS = {"the", "and", "for", "doc", "document", "pdf", "misc", "unknown", "fpdf", "pdflib", "printer", "linux", "php", "kunde", "page", "pages", "creator", "producer"}
 PROMPT_STOP_WORDS = STOP_TAGS | {"a", "an", "are", "as", "at", "be", "by", "from", "in", "is", "it", "of", "on", "or", "that", "this", "to", "with", "der", "die", "das", "den", "dem", "des", "ein", "eine", "einer", "einem", "einen", "und", "oder", "ist", "im", "in", "am", "an", "auf", "von", "für", "mit", "zu", "bei", "als", "auch", "nicht", "wie", "dass"}
 CLASSIFICATION_RULES = [("invoice", ["invoice", "rechnung", "billing", "amount due", "zahlung"]), ("bank", ["bank statement", "kontoauszug", "iban", "balance", "transaction"]), ("insurance", ["insurance", "versicherung", "policy", "claim", "premium"]), ("contract", ["contract", "agreement", "vertrag", "terms"]), ("tax", ["tax", "steuer", "finanzamt", "vat"]), ("medical", ["medical", "arzt", "doctor", "patient"]), ("utility", ["electricity", "gas", "water", "internet", "phone"]), ("salary", ["salary", "payroll", "gehalt", "lohn"]), ("official", ["authority", "bescheid", "government", "court"]), ("receipt", ["receipt", "quittung", "purchase"])]
@@ -1039,6 +1039,8 @@ def reclassify_one(row_id, extractor=None, allow_ocr=False, notes=None, automati
     heuristic = heuristic_extract(analysis, filename)
     def apply(item):
         replace_extracted_result_and_filename(item, heuristic, extracted, analysis, filename)
+        document_date = parse_any_date(item.get("date"))
+        if document_date and title_is_automatic(item): item["display_title"], item["title_source"] = document_date.isoformat(), "auto"
         item["llm_status"] = ""
     if not mutate_row(row_id, apply): return "not in index"
     return ""
@@ -1551,6 +1553,14 @@ def duplicate_counts_by_original(rows):
     sizes = Counter(duplicate_group_id(row) for row in rows)
     return {group_id: size - 1 for group_id, size in sizes.items() if size > 1}
 
+AUTOMATIC_TITLE_DATE = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
+
+def title_is_automatic(row):
+    """True when the display title may follow the classification: source "auto", or no source yet and an empty or date-only title."""
+    if row.get("title_source"): return row["title_source"] == "auto"
+    title = str(row.get("display_title") or "").strip()
+    return not title or bool(AUTOMATIC_TITLE_DATE.fullmatch(title))
+
 def document_title(row):
     """A user-owned title, with a readable fallback for documents not yet named."""
     title = str(row.get("display_title") or "").strip()
@@ -1939,7 +1949,10 @@ def update_file(row_id):
         if category != row.get("category"): row["category_source"] = "manual" if category else ""
         row["category"] = category
     if "title" in payload: row["pdf_title"] = re.sub(r"\s+", " ", str(payload["title"])).strip()[:500]
-    if "display_title" in payload: row["display_title"] = re.sub(r"\s+", " ", str(payload["display_title"] or "")).strip()[:500]
+    if "display_title" in payload:
+        title = re.sub(r"\s+", " ", str(payload["display_title"] or "")).strip()[:500]
+        if title != row.get("display_title", ""): row["title_source"] = "manual" if title else "auto"
+        row["display_title"] = title
     if "summary" in payload: row["summary"] = str(payload["summary"]).strip()[:4000]
     if "year" in payload or "filename" in payload:
         current_path = file_path_for_row(row)
