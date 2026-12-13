@@ -1,4 +1,4 @@
-const state = { q: '', years: new Set(), categories: new Set(), types: new Set(), tags: new Set(), duplicates: false, missingOcr: false, extraction: '', demo: false, selected: null, requestedDocument: '', preview: false };
+const state = { q: '', years: new Set(), categories: new Set(), types: new Set(), tags: new Set(), duplicates: false, missingOcr: false, stale: false, extraction: '', demo: false, selected: null, requestedDocument: '', preview: false };
 let files = [], timer, availableYears = [], availableCategories = [], visibleTags = [], favoriteTags = [], recentTags = [], tagAliases = {}, activeSettingsTab = 'storage';
 // Ctrl/Shift-click builds a multi-selection that can be dragged onto a category or tag; `dragging` pauses background refreshes.
 const multi = new Set(), DRAG_TYPE = 'application/x-doggs-documents';
@@ -34,14 +34,14 @@ async function restoreSelection() {
 }
 
 function saveFilters() {
-  const f = { q: state.q, years: [...state.years], categories: [...state.categories], types: [...state.types], tags: [...state.tags], duplicates: state.duplicates, missingOcr: state.missingOcr, extraction: state.extraction, tagSearch: $('tagSearch').value };
-  const empty = !f.q && !f.years.length && !f.categories.length && !f.types.length && !f.tags.length && !f.duplicates && !f.missingOcr && !f.extraction && !f.tagSearch.trim();
+  const f = { q: state.q, years: [...state.years], categories: [...state.categories], types: [...state.types], tags: [...state.tags], duplicates: state.duplicates, missingOcr: state.missingOcr, stale: state.stale, extraction: state.extraction, tagSearch: $('tagSearch').value };
+  const empty = !f.q && !f.years.length && !f.categories.length && !f.types.length && !f.tags.length && !f.duplicates && !f.missingOcr && !f.stale && !f.extraction && !f.tagSearch.trim();
   if (empty) store.remove(FILTERS_KEY); else store.set(FILTERS_KEY, JSON.stringify(f));
 }
 // On a bare URL, rebuild the filters and the open document from storage; a URL with parameters always wins.
 function hydrateUrlFromStorage() {
   const p = new URLSearchParams(location.search);
-  const keys = ['q', 'years', 'categories', 'types', 'tags', 'duplicates', 'missing_ocr', 'extraction'];
+  const keys = ['q', 'years', 'categories', 'types', 'tags', 'duplicates', 'missing_ocr', 'stale', 'extraction'];
   if (!keys.some(k => p.has(k))) {
     try {
       const f = JSON.parse(store.get(FILTERS_KEY) || 'null');
@@ -51,6 +51,7 @@ function hydrateUrlFromStorage() {
         [['years', 'years'], ['categories', 'categories'], ['types', 'types'], ['tags', 'tags']].forEach(([k, name]) => { const v = list(f[k]); if (v) p.set(name, v) });
         if (f.duplicates === true) p.set('duplicates', '1');
         if (f.missingOcr === true) p.set('missing_ocr', '1');
+        if (f.stale === true) p.set('stale', '1');
         if (['new', 'old'].includes(f.extraction)) p.set('extraction', f.extraction);
         if (typeof f.tagSearch === 'string') $('tagSearch').value = f.tagSearch;
       }
@@ -130,6 +131,7 @@ function restoreUrlState() {
   state.tags = new Set((p.get('tags') || '').split(',').filter(Boolean));
   state.duplicates = p.get('duplicates') === '1';
   state.missingOcr = p.get('missing_ocr') === '1';
+  state.stale = p.get('stale') === '1';
   state.extraction = ['new', 'old'].includes(p.get('extraction')) ? p.get('extraction') : '';
   state.demo = p.get('demo') === 'true';
   state.selected = null;
@@ -140,6 +142,7 @@ function restoreUrlState() {
   $('query').value = state.q;
   $('duplicates').checked = state.duplicates;
   $('missingOcr').checked = state.missingOcr;
+  $('stale').checked = state.stale;
   applyExtractionFilter();
   $('cleanDuplicatesButton').hidden = !state.duplicates;
   const settings = p.get('settings') === '1';
@@ -212,6 +215,8 @@ async function refresh({ background = false } = {}) {
     renderFacet('types', d.types || [], state.types, 'All', value => value.toUpperCase());
     renderTags(d.tags || []);
     $('duplicateCount').textContent = d.duplicates_count || 0;
+    $('missingOcrCount').textContent = d.missing_ocr_count || 0;
+    $('staleCount').textContent = d.stale_count || 0;
     renderExtractionStatus(d.extraction_counts);
     renderFiles(list);
     if (!sameFilters) $('files').scrollTop = 0;
@@ -521,14 +526,6 @@ function fileCard(f) {
     tagList.append(more);
   }
   tagList.hidden = !tags.length;
-  const mark = document.createElement('span');
-  const isNew = f.extraction_status === 'new';
-  mark.className = 'ext-mark ' + (isNew ? 'new' : 'old');
-  mark.innerHTML = '<i class="ext-dot" aria-hidden="true"></i><span class="ext-label"></span>';
-  mark.querySelector('.ext-label').textContent = isNew ? 'new' : 'old';
-  mark.setAttribute('aria-label', 'Extraction: ' + (isNew ? 'new' : 'old'));
-  setTip(mark, 'Extraction: ' + (isNew ? 'new' : 'old') + '\nMethod: ' + (f.extraction_method || 'unknown (not marked)') + '\nExtracted at: ' + (f.extracted_at || 'unknown'));
-  b.append(mark);
   if (dupeCount) {
     const badge = document.createElement('span');
     badge.className = 'dupe-badge';
@@ -994,6 +991,7 @@ async function loadMetadata(id) {
     const values = $('metaValues');
     values.innerHTML = '';
     if (d.full_path) { const path = document.createElement('span'); path.className = 'full-path'; path.textContent = 'Path: ' + d.full_path; values.append(path) }
+    const version = document.createElement('span'); version.textContent = 'Classification version: ' + (d.classification_version || 'not recorded'); values.append(version);
     if (d.rule_name) {
       const chip = document.createElement('span');
       chip.className = 'rule-chip';
@@ -1163,6 +1161,9 @@ async function refreshStatus() {
 }
 
 const SETTINGS_TAB_ALIASES = { general: 'storage', schedule: 'processing', prompts: 'ai', 'external-api': 'integrations', layout: 'appearance' };
+// Classifier choice and prompts at load time: changing them offers to bump the classification version on save.
+let loadedClassifier = '', loadedClassificationVersion = '1';
+const classifierSignature = () => JSON.stringify([$('generalClassifyBackend').value, $('metadataPrompt').value, $('summaryPrompt').value]);
 let settingsDirty = false, settingsDefaults = {}, settingsDiagnostics = null;
 
 function settingsTabName(name) {
@@ -1449,6 +1450,9 @@ async function openSettings(updateUrl = true) {
   populateGeneralSettings(s.general || {}, s.general_locked || {});
   $('metadataPrompt').value = s.prompts.metadata;
   $('summaryPrompt').value = s.prompts.summary;
+  $('classificationVersion').value = s.classification_version || 1;
+  loadedClassifier = classifierSignature();
+  loadedClassificationVersion = String(s.classification_version || 1);
   settingsDefaults = s.prompt_defaults || {};
   document.querySelectorAll('input[name="scheduleMode"]').forEach(radio => radio.checked = radio.value === s.schedule.mode);
   $('intervalMinutes').value = s.schedule.interval_minutes;
@@ -1471,10 +1475,16 @@ async function saveSettings(event) {
     categories: $('categoriesInput').value.split(/[\n,]+/).map(value => value.trim()).filter(Boolean),
     rules: collectRules(),
     external_api: { smb_share_url: $('smbShareUrl').value.trim() },
+    classification_version: $('classificationVersion').value,
     prompts: { metadata: $('metadataPrompt').value, summary: $('summaryPrompt').value },
     schedule: { mode: scheduleMode(), interval_minutes: $('intervalMinutes').value, daily_times: $('dailyTimes').value.split(/[\s,]+/).filter(Boolean) },
     general: { ...Object.fromEntries(Object.entries(GENERAL_FIELDS).map(([id, key]) => [key, $(id).value.trim()])), recursive_scan: $('generalRecursive').checked, ocr_auto: $('generalOcrAuto').checked }
   };
+  // The user may have typed a version by hand; only offer the automatic bump when they did not.
+  if (classifierSignature() !== loadedClassifier && payload.classification_version === loadedClassificationVersion) {
+    const next = (parseInt(loadedClassificationVersion, 10) || 1) + 1;
+    if (confirm(uiText('confirmBumpVersion', { current: loadedClassificationVersion, next }))) payload.classification_version = String(next);
+  }
   const message = $('settingsMessage'), button = $('saveSettingsButton');
   button.disabled = true;
   message.className = 'settings-message';
@@ -1613,11 +1623,12 @@ function renderExtractionStatus(c) {
 }
 document.querySelectorAll('#extractionFilter [data-extraction]').forEach(b => b.onclick = () => { state.extraction = b.dataset.extraction; applyExtractionFilter(); syncUrl(true); refresh() });
 $('missingOcr').onchange = e => { state.missingOcr = e.target.checked; syncUrl(true); refresh() };
+$('stale').onchange = e => { state.stale = e.target.checked; syncUrl(true); refresh() };
 $('duplicates').onchange = e => { state.duplicates = e.target.checked; $('cleanDuplicatesButton').hidden = !state.duplicates; syncUrl(true); refresh() };
 $('resetFilters').onclick = () => {
-  state.q = ''; state.years = new Set(); state.categories = new Set(); state.types = new Set(); state.tags = new Set(); state.duplicates = false; state.missingOcr = false; state.extraction = '';
+  state.q = ''; state.years = new Set(); state.categories = new Set(); state.types = new Set(); state.tags = new Set(); state.duplicates = false; state.missingOcr = false; state.stale = false; state.extraction = '';
   applyExtractionFilter();
-  $('query').value = ''; $('duplicates').checked = false; $('missingOcr').checked = false; $('tagSearch').value = ''; $('cleanDuplicatesButton').hidden = true;
+  $('query').value = ''; $('duplicates').checked = false; $('missingOcr').checked = false; $('stale').checked = false; $('tagSearch').value = ''; $('cleanDuplicatesButton').hidden = true;
   // Reset forgets the stored selection and filters too, so they do not return after a reload.
   multi.clear(); store.remove(SELECTION_KEY); store.remove(FILTERS_KEY);
   markActiveFile();

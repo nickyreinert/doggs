@@ -225,10 +225,6 @@ input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 0; pa
 .view-list .file.multi, .view-columns .file.multi { background: var(--accent-soft); box-shadow: inset 4px 0 var(--accent); }
 .view-list .file.multi:hover, .view-columns .file.multi:hover { background: var(--accent-soft); }
 .view-list .file.multi.active, .view-columns .file.multi.active { border-color: var(--accent); box-shadow: inset 4px 0 var(--accent), 0 0 0 1px var(--accent); }
-.file.multi .thumb::after {
-  content: "\2713"; position: absolute; top: 3px; left: 3px; z-index: 1; display: grid; place-items: center; width: 16px; height: 16px;
-  border-radius: 4px; background: var(--accent); color: var(--on-accent); font: 700 11px/1 var(--font);
-}
 .file.dragging { opacity: .5; }
 .drop-over { outline: 2px dashed var(--accent); outline-offset: 1px; background: var(--accent-soft) !important; }
 .toast { position: fixed; left: 50%; bottom: 56px; z-index: 50; transform: translateX(-50%); padding: 8px 14px; border-radius: 99px; background: var(--text); color: var(--bg); font-size: 12.5px; box-shadow: var(--shadow-md); }
@@ -574,10 +570,6 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
 .reclassify-dialog[open] { display: flex; }
 .reclassify-shell { display: flex; flex-direction: column; width: 100%; min-height: 0; }
 .reclassify-body { display: flex; flex-direction: column; gap: 10px; padding: 14px 22px; overflow: auto; min-height: 0; }
-.reclassify-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.reclassify-filter input { width: 140px; }
-.reclassify-list { list-style: none; margin: 0; padding: 4px 8px; max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12.5px; }
-.reclassify-list li { padding: 2px 0; }
 .reclassify-summary { margin: 0; font-weight: 600; }
 .reclassify-confirm { margin: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--highlight); color: var(--highlight-text); }
 .facet-item.unclassified { color: var(--danger); font-weight: 600; }
@@ -622,13 +614,4 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
 @media (max-width: 1100px) { .topbar .result-count, .topbar .search kbd { display: none; } }
 
 /* Extraction status mark per document: dot (+ label) green = extracted with the current method, amber = old or unmarked. */
-.ext-mark { display: inline-flex; align-items: center; flex: none; gap: 3px; color: var(--text-3); font-size: var(--d-meta-fs); font-weight: 600; line-height: 1; }
-.ext-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
-.ext-mark.new .ext-dot { background: var(--success); }
-.ext-mark.new { color: var(--success); }
-.ext-mark.old { color: var(--warning); }
-.file > .ext-mark { position: absolute; top: 6px; left: 6px; z-index: 1; padding: 2px 5px; border-radius: 99px; background: color-mix(in srgb, var(--surface) 88%, transparent); box-shadow: var(--shadow-sm); }
-.file.multi > .ext-mark { left: 24px; }
-.view-list .file > .ext-mark, .view-columns .file > .ext-mark { position: static; padding: 0; background: none; box-shadow: none; order: 5; }
-.view-columns .file > .ext-mark .ext-label { display: none; }
 #extractionStatus { color: var(--text-2); font-variant-numeric: tabular-nums; }

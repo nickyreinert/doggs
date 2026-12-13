@@ -208,7 +208,7 @@ class BrowsingTests(unittest.TestCase):
         css = self.client.get("/static/css/app.css").get_data(as_text=True)
         self.assertIn("classList.toggle('multi'", js)
         self.assertIn("' multi'", js)  # rows are rendered with the class, so re-render/view switch/load more keep it
-        for selector in (".view-list .file.multi", ".view-columns .file.multi", ".file.multi .thumb::after"):
+        for selector in (".view-list .file.multi", ".view-columns .file.multi"):
             self.assertIn(selector, css)
 
     def test_persistent_ui_state_hooks_and_clear_reset_remove_keys(self):
@@ -304,13 +304,12 @@ class BrowsingTests(unittest.TestCase):
         css = self.client.get("/static/css/app.css").get_data(as_text=True)
         self.assertIn("p.set('extraction', state.extraction)", js)
         self.assertIn("' new / ' + c.old + ' old'", js)
-        self.assertIn("f.extraction_status === 'new'", js); self.assertIn("f.extracted_at", js)
-        for selector in (".ext-mark.new", ".ext-mark.old", ".view-columns .file > .ext-mark .ext-label"):
-            self.assertIn(selector, css)
+        # The rows carry no extraction mark any more (no trailing "new/old" label); the sidebar filter and footer count remain.
+        self.assertNotIn("ext-mark", js); self.assertNotIn(".ext-mark", css)
 
     def test_extraction_columns_default_old_and_old_csv_loads(self):
-        self.assertEqual(self.doggs.FIELDNAMES[-2:], ["extraction_method", "extracted_at"])
-        legacy = [name for name in self.doggs.FIELDNAMES if name not in ("extraction_method", "extracted_at")]
+        self.assertEqual(self.doggs.FIELDNAMES[-3:], ["extraction_method", "extracted_at", "classification_version"])
+        legacy = [name for name in self.doggs.FIELDNAMES if name not in ("extraction_method", "extracted_at", "classification_version")]
         with self.doggs.CSV_PATH.open("w", newline="", encoding="utf-8") as stream:
             writer = csv.DictWriter(stream, fieldnames=legacy); writer.writeheader()
             writer.writerow({**dict.fromkeys(legacy, ""), "id": "old1", "stored_path": "2025/x.pdf", "location": "archive", "year": "2025"})
@@ -319,6 +318,21 @@ class BrowsingTests(unittest.TestCase):
         data = self.client.get("/api/index").json
         self.assertEqual(data["files"][0]["extraction_status"], "old")
         self.assertEqual(data["extraction_counts"]["old"], 1)
+
+    def test_classification_version_setting_stale_filter_and_marking(self):
+        self.assertEqual(self.client.get("/api/settings").json["classification_version"], 1)
+        self.assertEqual(self.client.post("/api/settings", json={"classification_version": "3"}).json["classification_version"], 3)
+        self.assertEqual(self.client.post("/api/settings", json={"classification_version": "junk"}).json["classification_version"], 3)
+        self.assertEqual(self.client.post("/api/settings", json={"classification_version": 0}).json["classification_version"], 1)
+        self.client.post("/api/settings", json={"classification_version": 3})
+        self.doggs.write_rows([self.row("cur", classification_version="3"), self.row("old", classification_version="2"), self.row("none")])
+        data = self.client.get("/api/index?stale=1").json
+        self.assertEqual({f["id"] for f in data["files"]}, {"old", "none"})
+        self.assertEqual((data["stale_count"], data["classification_version"]), (2, 3))
+        self.assertEqual({f["id"] for f in self.client.get("/api/index").json["files"]}, {"cur", "old", "none"})
+        self.assertEqual(self.client.get("/api/file/old/details").json["classification_version"], "2")
+        classified = self.doggs.mark_extraction({}, "claude-haiku-4-5"); self.assertEqual(classified["classification_version"], "3")
+        scanned = self.doggs.mark_extraction({"classification_version": "2"}, "heuristic"); self.assertEqual(scanned["classification_version"], "2")
 
     def test_extraction_filter_and_counts(self):
         method = self.doggs.current_extraction_method()
@@ -355,7 +369,7 @@ class BrowsingTests(unittest.TestCase):
         self.assertRegex(css, r"\.footer-bar \{[^}]*height: 32px")
         self.assertIn(".status-item[hidden] { display: none; }", css)  # display:inline-flex would otherwise defeat the hidden attribute
         i18n = self.client.get("/static/js/i18n.js").get_data(as_text=True)
-        for text in ("claudeShort: ({ model, spent, budget }) => `${model} ${spent}/${budget} €`", "pausePipeline: 'Pause'", "rescanLabelAll: 'Re-scan all'"):
+        for text in ("claudeShort: ({ model }) => model", "pausePipeline: 'Pause'", "rescanLabelAll: 'Re-scan all'"):
             self.assertIn(text, i18n)
         js = self.client.get("/static/js/app.js").get_data(as_text=True)
         self.assertNotIn("'Pipeline · '", js); self.assertIn("p.waiting_count + ' waiting'", js)

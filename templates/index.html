@@ -82,6 +82,12 @@
         <span class="toggle-label">Missing OCR</span>
         <span class="count" id="missingOcrCount">0</span>
       </label>
+      <label class="toggle-row" for="stale" data-tip="Shows only documents classified with an older classification version than the current one (or never classified). Re-classify them to bring them up to date.">
+        <input id="stale" type="checkbox" role="switch">
+        <span class="toggle-track" aria-hidden="true"></span>
+        <span class="toggle-label">Stale classification</span>
+        <span class="count" id="staleCount">0</span>
+      </label>
       <button type="button" class="button danger-soft small" id="cleanDuplicatesButton" data-tip="Removes all duplicate copies: keeps one original of each group, the copies go to the trash folder." hidden>Remove copies</button>
     </section>
     <section class="facet facet-tags">
@@ -193,7 +199,7 @@
       <button type="button" class="button footer-button" id="pausePipeline" data-tip="Pause or resume processing of new documents (Ctrl+P). A document that is already running is finished first."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><span id="pausePipelineLabel">Pause</span></button>
       <button type="button" class="button footer-button" id="scanNow" data-tip="No documents are selected, so this re-scans the whole archive (all documents): quick OCR of the first page and heuristics (date, tags, filename). Does NOT call Claude and causes no Claude cost. Select documents first to re-scan only those. (Ctrl+R)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span id="scanNowLabel">Re-scan all</span></button>
       <button type="button" class="button footer-button" id="stopScan" hidden data-tip="Stop the running re-read (Ctrl+Shift+S)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg><span>Stop</span></button>
-      <button type="button" class="button primary footer-button" id="reclassifyButton" data-tip="Selects documents (by year and the list filters) and lets Claude Haiku determine date, category, tags, filename and summary again. Costs Claude calls: the count and estimated cost are shown first and a second click confirms. Original files are never deleted."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg><span>Re-classify</span></button>
+      <button type="button" class="button primary footer-button" id="reclassifyButton" data-tip="Classifies the documents currently selected in the list (or the open document) and lets Claude Haiku determine date, category, tags, filename and summary again. Costs Claude calls: the count and estimated cost are shown first and a second click confirms. Original files are never deleted."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg><span>Re-classify</span></button>
       <button type="button" class="icon-button small" id="pipelineToggle" data-tip="Expand the pipeline (Ctrl+Space)" aria-label="Expand the pipeline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
     </div>
   </div>
@@ -287,6 +293,14 @@
       </section>
       <section class="settings-pane" data-pane="ai" hidden>
         <div class="pane-head"><h3>AI &amp; classification</h3><p>Every document is classified by Claude (Haiku) from the top half of its first page, automatically only in the night window and within the daily budget (see <code>CLAUDE_*</code> in <code>.env</code>), and at any time on “Re-classify this document” or “Re-classify selected”. Optionally, “Classification” switches to a local Ollama model or to heuristics only; the local model is not counted in the Claude budget. Otherwise Ollama is only used for search embeddings.</p></div>
+        <div class="settings-card">
+          <h4>Classification version</h4>
+          <div class="setting">
+            <label for="classificationVersion">Classification version</label>
+            <input id="classificationVersion" type="number" min="1" step="1" inputmode="numeric" data-tip="Raised when you change the classifier or a prompt (you are asked on save). Documents record the version they were classified with; older ones count as stale. You can also edit it by hand.">
+            <p class="setting-hint">Documents classified with an older version are listed by the “Stale classification” filter.</p>
+          </div>
+        </div>
         <div class="settings-card">
           <h4>Classification</h4>
           <div class="setting-grid two">
@@ -416,17 +430,7 @@
       <button type="button" class="icon-button" id="reclassifyClose" data-tip="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <div class="reclassify-body">
-      <p class="meta">The list filters apply (search, category, type, tags). The year can be set freely here, e.g. <code>2025, 2026</code>. Duplicates are not included.</p>
-      <div class="reclassify-filter">
-        <label for="reclassifyYears">Year</label>
-        <input id="reclassifyYears" type="text" inputmode="numeric" placeholder="2025, 2026" autocomplete="off">
-        <button type="button" class="button small" data-year-preset="2025">2025</button>
-        <button type="button" class="button small" data-year-preset="2026">2026</button>
-        <button type="button" class="button small" data-year-preset="2025, 2026">2025 + 2026</button>
-      </div>
-      <label class="reclassify-all"><input type="checkbox" id="reclassifyAll"> <span id="reclassifyAllLabel">Select all</span></label>
-      <ul class="reclassify-list" id="reclassifyList" aria-label="Documents found"></ul>
-      <p class="meta" id="reclassifyMore" hidden></p>
+      <p class="meta">Classifies the documents currently selected in the list (Ctrl/Shift-click selects several; without a multi-selection, the open document). Duplicate copies are not included.</p>
       <p id="reclassifySummary" class="reclassify-summary" aria-live="polite"></p>
       <p id="reclassifyConfirmText" class="reclassify-confirm" hidden></p>
       <p id="reclassifyProgress" class="meta" aria-live="polite"></p>

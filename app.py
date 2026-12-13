@@ -116,7 +116,7 @@ BROWSER_VIEWABLE = {".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", "
 THUMBNAIL_FORMATS = {".pdf", ".xps", ".oxps", *IMAGE_FORMATS, *IWORK_FORMATS, *OFFICE_FORMATS}
 LLM_SOURCE_LINES = int(os.getenv("LLM_SOURCE_LINES", "80"))
 DEFAULT_CATEGORIES = ["financial-document", "invoice", "incoming", "outgoing", "banking", "tax-office", "insurance", "contract", "personal", "misc"]
-FIELDNAMES = ["id", "file_hash", "original_name", "stored_path", "location", "date", "year", "slug", "classification", "category", "category_source", "rule_name", "rule_reason", "summary", "tokens", "removed_tags", "tags", "ocr_text", "is_duplicate", "duplicate_of", "pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer", "source", "created_at", "display_title", "llm_status", "extraction_method", "extracted_at"]
+FIELDNAMES = ["id", "file_hash", "original_name", "stored_path", "location", "date", "year", "slug", "classification", "category", "category_source", "rule_name", "rule_reason", "summary", "tokens", "removed_tags", "tags", "ocr_text", "is_duplicate", "duplicate_of", "pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer", "source", "created_at", "display_title", "llm_status", "extraction_method", "extracted_at", "classification_version"]
 STOP_TAGS = {"the", "and", "for", "doc", "document", "pdf", "misc", "unknown", "fpdf", "pdflib", "printer", "linux", "php", "kunde", "page", "pages", "creator", "producer"}
 PROMPT_STOP_WORDS = STOP_TAGS | {"a", "an", "are", "as", "at", "be", "by", "from", "in", "is", "it", "of", "on", "or", "that", "this", "to", "with", "der", "die", "das", "den", "dem", "des", "ein", "eine", "einer", "einem", "einen", "und", "oder", "ist", "im", "in", "am", "an", "auf", "von", "für", "mit", "zu", "bei", "als", "auch", "nicht", "wie", "dass"}
 CLASSIFICATION_RULES = [("invoice", ["invoice", "rechnung", "billing", "amount due", "zahlung"]), ("bank", ["bank statement", "kontoauszug", "iban", "balance", "transaction"]), ("insurance", ["insurance", "versicherung", "policy", "claim", "premium"]), ("contract", ["contract", "agreement", "vertrag", "terms"]), ("tax", ["tax", "steuer", "finanzamt", "vat"]), ("medical", ["medical", "arzt", "doctor", "patient"]), ("utility", ["electricity", "gas", "water", "internet", "phone"]), ("salary", ["salary", "payroll", "gehalt", "lohn"]), ("official", ["authority", "bescheid", "government", "court"]), ("receipt", ["receipt", "quittung", "purchase"])]
@@ -267,6 +267,11 @@ def compact_prompt_text(text):
     words = re.findall(r"[\wÄÖÜäöüß.-]+", text)
     return " ".join(word for word in words if word.lower().strip(".-") not in PROMPT_STOP_WORDS)[:MAX_TEXT_CHARS]
 
+def parse_classification_version(value, default=1):
+    """The classification version is a positive integer kept in settings.json (default 1)."""
+    try: return max(1, int(value))
+    except (TypeError, ValueError): return default
+
 def read_settings():
     try:
         data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
@@ -289,7 +294,7 @@ def read_settings():
     share_url = str(external_api.get("smb_share_url") or "").strip().rstrip("/")
     favorite_tags = list(dict.fromkeys(canonical_tag(slugify(tag), aliases) for tag in tag_values(data.get("favorite_tags", [])) if slugify(tag) != "document"))
     recent_tags = list(dict.fromkeys(canonical_tag(slugify(tag), aliases) for tag in tag_values(data.get("recent_tags", [])) if slugify(tag) != "document"))[:MAX_RECENT_TAGS]
-    return {"ignored_tags": sorted(set(tag_values(data.get("ignored_tags", []))),), "favorite_tags": favorite_tags, "recent_tags": recent_tags, "tag_aliases": aliases, "categories": categories, "rules": rules, "external_api": {"port": PORT, "token_configured": bool(EXTERNAL_API_TOKEN), "smb_share_url": share_url}, "general": general, "general_configured": general_is_configured(raw_general), "general_locked": general_locked_fields(), "prompts": {"metadata": metadata_prompt, "summary": str(prompts.get("summary") or DEFAULT_SUMMARY_PROMPT)}, "schedule": {"mode": "daily" if schedule.get("mode") == "daily" else "interval", "interval_minutes": max(1, min(10080, int(schedule.get("interval_minutes", max(1, POLL_SECONDS // 60)) or 1))), "daily_times": sorted(set(times))}}
+    return {"ignored_tags": sorted(set(tag_values(data.get("ignored_tags", []))),), "favorite_tags": favorite_tags, "recent_tags": recent_tags, "tag_aliases": aliases, "categories": categories, "rules": rules, "external_api": {"port": PORT, "token_configured": bool(EXTERNAL_API_TOKEN), "smb_share_url": share_url}, "general": general, "general_configured": general_is_configured(raw_general), "general_locked": general_locked_fields(), "classification_version": parse_classification_version(data.get("classification_version")), "prompts": {"metadata": metadata_prompt, "summary": str(prompts.get("summary") or DEFAULT_SUMMARY_PROMPT)}, "schedule": {"mode": "daily" if schedule.get("mode") == "daily" else "interval", "interval_minutes": max(1, min(10080, int(schedule.get("interval_minutes", max(1, POLL_SECONDS // 60)) or 1))), "daily_times": sorted(set(times))}}
 
 MAX_RECENT_TAGS = 12
 
@@ -809,9 +814,15 @@ def current_extraction_method():
     if CLASSIFY_BACKEND == "claude": return llm_claude.settings_from_env()["model"]
     return "ollama" if CLASSIFY_BACKEND == "ollama" else "heuristic"
 
+def classification_is_stale(row, current_version):
+    """True when a document was not classified with the current classification version (rows without a version count as older)."""
+    return parse_classification_version(row.get("classification_version"), 0) < current_version
+
 def mark_extraction(row, method=None):
-    """Record how and when a document's metadata was (re-)extracted. Old rows without the marker count as "old"."""
+    """Record how and when a document's metadata was (re-)extracted. Old rows without the marker count as "old".
+    Heuristic-only passes do not classify, so they leave the document's classification version alone."""
     row["extraction_method"] = method or current_extraction_method()
+    if row["extraction_method"] != "heuristic": row["classification_version"] = str(read_settings()["classification_version"])
     row["extracted_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
     return row
 
@@ -1668,9 +1679,11 @@ def api_index():
     duplicates = request.args.get("duplicates") == "1"
     extraction = request.args.get("extraction", "").lower()  # "new" / "old": filter by extraction marker; anything else = all
     missing_ocr = request.args.get("missing_ocr") == "1"  # only documents without stored OCR text
+    stale = request.args.get("stale") == "1"  # only documents classified with an older classification version
     demo = request.args.get("demo") == "true"
     rows = demo_document_rows() if demo else read_rows()
     settings = read_settings()
+    current_version = settings["classification_version"]
     try:
         limit = int(request.args.get("limit", "60"))
         offset = int(request.args.get("offset", "0"))
@@ -1699,6 +1712,7 @@ def api_index():
     for row in search_rows(rows, query):
         if duplicates and row.get("file_hash") not in duplicate_hashes: continue
         if missing_ocr and (row.get("ocr_text") or "").strip(): continue
+        if stale and not classification_is_stale(row, current_version): continue
         document_type = Path(row.get("stored_path", row.get("original_name", ""))).suffix.lower().removeprefix(".") or "unknown"
         tags = row_tags(row, settings)
         if tokens and not tokens.issubset(tags): continue
@@ -1740,6 +1754,8 @@ def api_index():
         "tags": [{"value": value, "count": count, "selected": value in tokens} for value, count in tag_counts.most_common(MAX_TOKEN_FACETS)],
         "extraction_counts": {"new": extraction_counts["new"], "old": extraction_counts["old"], "method": current_extraction_method()},
         "duplicates_count": len(duplicate_hashes),
+        "stale_count": sum(1 for row in rows if row.get("location") == "archive" and not row.get("is_duplicate") and classification_is_stale(row, current_version)),
+        "classification_version": current_version,
         "missing_ocr_count": sum(1 for row in rows if row.get("location") != "duplicates" and not (row.get("ocr_text") or "").strip()),
         "favorite_tags": settings["favorite_tags"],
         "recent_tags": settings["recent_tags"],
@@ -2017,7 +2033,7 @@ def file_details(row_id):
         row = next((item for item in read_rows() if item.get("id") == row_id), None)
     if not row: abort(404)
     metadata = {key.removeprefix("pdf_"): row.get(key, "") for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer") if row.get(key)}
-    return jsonify({"ocr_text": row.get("ocr_text", ""), "full_path": str(file_path_for_row(row)), "metadata": metadata, "rule_name": row.get("rule_name", ""), "rule_reason": row.get("rule_reason", ""), "ocr_scan": OCR_SCAN_STATE.get(row_id, {}), "normal_scan": NORMAL_SCAN_STATE.get(row_id, {})})
+    return jsonify({"ocr_text": row.get("ocr_text", ""), "full_path": str(file_path_for_row(row)), "metadata": metadata, "rule_name": row.get("rule_name", ""), "rule_reason": row.get("rule_reason", ""), "classification_version": row.get("classification_version", ""), "ocr_scan": OCR_SCAN_STATE.get(row_id, {}), "normal_scan": NORMAL_SCAN_STATE.get(row_id, {})})
 
 @app.post("/api/file/<row_id>/ocr")
 def ocr_file(row_id):
@@ -2219,6 +2235,8 @@ def settings():
             locked = general_locked_fields()
             current["general"] = {**current["general"], **{key: value for key, value in general_payload.items() if key in GENERAL_ENV_MAP and key not in locked}}
         apply_general_settings(current["general"])
+        if "classification_version" in payload:
+            current["classification_version"] = parse_classification_version(payload["classification_version"], current["classification_version"])
         prompts = payload.get("prompts", {})
         if isinstance(prompts, dict):
             for key in ("metadata", "summary"):

@@ -34,7 +34,8 @@ const UI = {
   backendLocalTip: ({ label, model }) => `${label} ${model}: classification with the local model, not counted in the Claude budget.`,
   backendHeuristic: 'Heuristics',
   backendHeuristicTip: 'Classification without Claude, using heuristics only.',
-  claudeShort: ({ model, spent, budget }) => `${model} ${spent}/${budget} €`,
+  claudeShort: ({ model }) => model,
+  confirmBumpVersion: ({ current, next }) => `The classifier or a prompt was changed. Raise the classification version from ${current} to ${next}?\n\nOK: raise it, so documents classified earlier show up as stale.\nCancel: keep version ${current}.`,
   claudeTip: ({ model, state, start, end, spent, budget }) => `Claude ${model}: ${state}. Estimated spend today ${spent} of ${budget} EUR (local estimate from token counts and configured prices; the Claude CLI does not show the real quota). Automatic calls run ${start}-${end} (Europe/Berlin), manual actions at any time.`,
   pipelineCollapse: 'Collapse the pipeline (Ctrl+Space)',
   pipelineExpand: 'Expand the pipeline (Ctrl+Space)',
@@ -48,20 +49,18 @@ const UI = {
   rescanTipSelected: ({ n }) => `Re-scans the ${n} selected document${n === 1 ? '' : 's'} only: quick OCR of the first page and heuristics (date, tags, filename). Does NOT call Claude and causes no Claude cost. (Ctrl+R)`,
   rescanTipAll: 'No documents are selected, so this re-scans the whole archive (all documents): quick OCR of the first page and heuristics (date, tags, filename). Does NOT call Claude and causes no Claude cost. Select documents first to re-scan only those. (Ctrl+R)',
   // Re-classify dialog
-  rcAllLabel: ({ total }) => total ? `Select all ${total} documents` : 'No documents found',
   rcSummary: ({ n, cost, model, remaining }) => `${n} documents selected · estimated cost at most ${cost}${model ? ` (model ${model})` : ''}${remaining == null ? '' : ` · remaining budget today about ${remaining} EUR (local estimate; the Claude CLI does not show the real quota)`}`,
   rcRun: 'Re-classify',
   rcRunConfirm: 'Yes, start now',
   rcConfirmText: ({ n, cost }) => `Re-classify ${n} documents with Claude now? Estimated cost at most ${cost}. The local daily budget only applies to automatic runs; this manual action runs at any time. Original files are never deleted; if a document fails, its previous results are kept.`,
   rcBack: 'Back',
   rcClose: 'Close',
-  rcSearching: 'Searching …',
-  rcMore: ({ shown, total }) => `Showing ${shown} of ${total} documents; “Select all” applies to all ${total}.`,
   rcAlreadyRunning: 'A re-classification is already running.',
   rcFailed: ({ n, reasons }) => ` · ${n} skipped (previous results are kept): ${reasons}`,
   rcProgress: ({ current, total, ok, ocr, failed, state }) => `${current} / ${total} processed, ${ok} updated${ocr ? ` · OCR ran once for ${ocr} document(s) without stored text` : ''}${failed}${state === 'complete' ? ' · done' : state === 'cancelled' ? ' · stopped' : ''}`,
   rcCouldNotStart: 'Could not be started.',
   rcUnknown: 'unknown',
+  rcNothingSelected: 'Select one or more documents in the list first.',
 };
 window.uiText = (key, params = {}) => { const v = UI[key]; return typeof v === 'function' ? v(params) : v; };
 })();

@@ -1,25 +1,13 @@
-// "Re-classify selected": choose a subset of documents, see count and cost estimate, confirm, then run Claude only for them.
-// Filtering and id validation happen on the server (/api/reclassify/*); this file only holds the selection.
+// "Re-classify": classifies the documents selected in the list (multi-selection, else the open document): count and cost estimate, confirm, then run Claude only for them.
+// Id validation happens on the server (/api/reclassify/*); the selection itself lives in app.js (`multi`, `state.selected`).
 (() => {
   const el = id => document.getElementById(id);
-  const sel = { ids: [], chosen: new Set(), estimateUsd: null, estimateTokens: null, model: '', confirming: false, running: false, timer: null, poll: null };
+  const sel = { chosen: new Set(), counted: 0, estimateUsd: null, estimateTokens: null, model: '', confirming: false, running: false, timer: null, poll: null };
   const fmtUsd = v => v == null ? uiText('rcUnknown') : (v < 0.01 && v > 0 ? '< 0.01' : v.toFixed(2)) + ' USD';
   const headers = { 'Content-Type': 'application/json' };
 
-  function filterQuery() {
-    const p = new URLSearchParams();
-    if (state.q) p.set('q', state.q);
-    if (state.categories.size) p.set('categories', [...state.categories].join(','));
-    if (state.types.size) p.set('types', [...state.types].join(','));
-    if (state.tags.size) p.set('tokens', [...state.tags].join(','));
-    p.set('years', el('reclassifyYears').value);
-    return p;
-  }
-
   function render() {
-    const total = sel.ids.length, n = sel.chosen.size, all = el('reclassifyAll');
-    all.checked = total > 0 && n === total; all.indeterminate = n > 0 && n < total; all.disabled = !total || sel.running;
-    el('reclassifyAllLabel').textContent = uiText('rcAllLabel', { total });
+    const n = sel.counted;
     el('reclassifySummary').textContent = n ? uiText('rcSummary', { n, cost: fmtUsd(sel.estimateUsd), model: sel.model, remaining: sel.remaining == null ? null : Number(sel.remaining).toFixed(2) }) : '';
     el('reclassifyRun').disabled = !n || sel.running;
     el('reclassifyRun').textContent = uiText(sel.confirming ? 'rcRunConfirm' : 'rcRun');
@@ -28,42 +16,26 @@
     confirm.textContent = uiText('rcConfirmText', { n, cost: fmtUsd(sel.estimateUsd) });
     el('reclassifyStop').hidden = !sel.running;
     el('reclassifyCancel').textContent = uiText(sel.confirming ? 'rcBack' : 'rcClose');
-    document.querySelectorAll('#reclassifyList input').forEach(box => { box.checked = sel.chosen.has(box.dataset.id); box.disabled = sel.running; });
   }
 
   async function updateEstimate() {
     const ids = [...sel.chosen];
-    if (!ids.length) { sel.estimateUsd = null; render(); return; }
+    if (!ids.length) { sel.estimateUsd = null; sel.counted = 0; render(); return; }
     try {
       const d = await (await fetch('/api/reclassify/estimate', { method: 'POST', headers, body: JSON.stringify({ ids }) })).json();
+      sel.counted = d.count ?? 0;  // ids the server accepts (duplicate copies are dropped); this is what will run
       sel.estimateUsd = d.estimate?.usd ?? null; sel.model = d.estimate?.model || ''; sel.remaining = d.estimate?.budget?.remaining_eur ?? null;
-    } catch (e) { sel.estimateUsd = null; }
+    } catch (e) { sel.estimateUsd = null; sel.counted = 0; }
     render();
-  }
-
-  function changed() {
-    sel.confirming = false; render();
-    clearTimeout(sel.timer); sel.timer = setTimeout(updateEstimate, 250);
   }
 
   async function load() {
-    el('reclassifyProgress').textContent = uiText('rcSearching');
-    const d = await (await fetch('/api/reclassify/candidates?' + filterQuery())).json();
-    sel.ids = d.ids; sel.chosen = new Set(); sel.confirming = false; sel.estimateUsd = null; sel.model = d.estimate?.model || '';
-    const list = el('reclassifyList'); list.textContent = '';
-    for (const item of d.items) {
-      const li = document.createElement('li'), label = document.createElement('label'), box = document.createElement('input');
-      box.type = 'checkbox'; box.dataset.id = item.id;
-      box.onchange = () => { box.checked ? sel.chosen.add(item.id) : sel.chosen.delete(item.id); changed(); };
-      label.append(box, ` ${item.year} · ${item.name} `);
-      const cat = document.createElement('span'); cat.className = 'meta'; cat.textContent = item.category || ''; label.append(cat);
-      li.append(label); list.append(li);
-    }
-    const more = el('reclassifyMore');
-    more.hidden = d.total <= d.items.length;
-    more.textContent = uiText('rcMore', { shown: d.items.length, total: d.total });
-    el('reclassifyProgress').textContent = d.running ? uiText('rcAlreadyRunning') : '';
+    sel.chosen = new Set(multi.size ? multi : state.selected ? [state.selected.id] : []);
+    sel.confirming = false; sel.estimateUsd = null; sel.model = ''; sel.counted = 0;
+    el('reclassifyProgress').textContent = '';
     render();
+    await updateEstimate();
+    el('reclassifyProgress').textContent = sel.running ? uiText('rcAlreadyRunning') : '';
   }
 
   async function pollStatus() {
@@ -79,7 +51,7 @@
   async function run() {
     if (!sel.confirming) { sel.confirming = true; render(); return; }
     const ids = [...sel.chosen];
-    const r = await fetch('/api/reclassify', { method: 'POST', headers, body: JSON.stringify({ ids, confirm: true, expected_count: ids.length }) });
+    const r = await fetch('/api/reclassify', { method: 'POST', headers, body: JSON.stringify({ ids, confirm: true, expected_count: sel.counted }) });
     const d = await r.json().catch(() => ({}));
     sel.confirming = false;
     if (!r.ok || !d.started) { el('reclassifyProgress').textContent = d.message || uiText('rcCouldNotStart'); render(); return; }
@@ -88,12 +60,9 @@
   }
 
   el('reclassifyButton').onclick = () => {
-    el('reclassifyYears').value = [...state.years].join(', ');
+    if (!multi.size && !state.selected) { showToast(uiText('rcNothingSelected')); return; }
     el('reclassifyDialog').showModal(); load();
   };
-  el('reclassifyYears').onchange = load;
-  document.querySelectorAll('[data-year-preset]').forEach(b => b.onclick = () => { el('reclassifyYears').value = b.dataset.yearPreset; load(); });
-  el('reclassifyAll').onchange = e => { sel.chosen = e.target.checked ? new Set(sel.ids) : new Set(); changed(); };
   el('reclassifyRun').onclick = run;
   el('reclassifyStop').onclick = () => fetch('/api/reclassify/stop', { method: 'POST' });
   el('reclassifyCancel').onclick = () => { if (sel.confirming) { sel.confirming = false; render(); } else el('reclassifyDialog').close(); };
