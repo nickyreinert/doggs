@@ -216,10 +216,15 @@ Felder:
 - "filename": die Beschreibung des Dokuments, 1 bis 4 Kleinbuchstaben, durch Bindestriche verbunden, nur ASCII (ä, ö, ü als ae, oe, ue), ohne Dateiendung und ohne Datum. Zuerst der Dokumenttyp, danach Absender oder Thema, z. B. "kontoauszug", "rechnung-stadtwerke" oder "allianz-hausratversicherung".
 - "category": genau ein Schlüssel aus der Liste "Kategorien" unten, immer die beste Passung. Es gibt keine Sammelkategorie und keinen anderen Wert.
 - "tags": {min_tags} bis {max_tags} Tags, ausschließlich aus der Liste "Tags" unten, wichtigste zuerst. Übernimm die Tags genau so, wie sie in der Liste stehen.
-- "summary": ein bis zwei Sätze auf Deutsch, höchstens {summary_max} Zeichen, für die spätere Volltextsuche optimiert (Absender, Thema, wichtige Fakten, Beträge, Fristen).
+- "summary": ein bis zwei Sätze auf Deutsch, höchstens {summary_max} Zeichen, für die spätere Volltextsuche optimiert (Absender, Thema, wichtige Fakten, Beträge, Fristen). Nenne zuerst den Absender.
 
 Erlaubte Werte:
 {vocabulary}
+
+Absender und Empfänger:
+- Absender ist die Firma oder Person, die das Dokument ausgestellt hat. Erkennbar an Briefkopf, Logo, Firmenname neben der Bankverbindung (IBAN, BIC), USt-IdNr. (VAT), Steuernummer, Handelsregisternummer oder Unterschrift.
+- Die Anschrift oben links, eine Zeile mit "An", "Empfänger" oder "Kundenanschrift" und der Name des Gastes oder Kunden nennen den EMPFÄNGER. Der Empfänger ist nie der Absender, auch wenn sein Name oder seine Anschrift als Erstes im Text steht.
+- In "summary" und "filename" nennst du den Absender. Den Empfänger erwähnst du nur, wenn er für das Dokument wichtig ist, und dann ausdrücklich als Empfänger.
 
 Harte Regeln:
 - Gib in "tags" oder "category" niemals Ortsnamen (Städte, Straßen, Länder), Adressen oder den Namen der Person aus, an die das Dokument gerichtet ist. Verwende nur die Listen oben.

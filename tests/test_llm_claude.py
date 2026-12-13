@@ -85,6 +85,21 @@ class Parsing(unittest.TestCase):
             self.assertIn(phrase, lc.DEFAULT_REVIEW_PROMPT)
         self.assertNotIn("KEEP", lc.DEFAULT_REVIEW_PROMPT)
 
+    def test_prompt_separates_sender_from_recipient(self):
+        prompt = lc.DEFAULT_METADATA_PROMPT
+        for phrase in ("Absender und Empfänger", "Briefkopf", "IBAN", "USt-IdNr.", "EMPFÄNGER", "Anschrift oben links", "Der Empfänger ist nie der Absender"):
+            self.assertIn(phrase, prompt)
+        self.assertIn("Nenne zuerst den Absender", prompt)
+        self.assertLess(prompt.index("Absender und Empfänger"), prompt.index("Harte Regeln"))
+        self.assertEqual(lc.build_prompt("Text " * 10, VOCAB).count("Absender und Empfänger"), 1)
+
+    def test_hotel_letterhead_survives_the_top_half_cut(self):
+        page = "VML\nVölklingerstr. 33\n40221 Düsseldorf\nRECHNUNGSKOPIE\nRechnungs Nr. SCHS18798\n" \
+               "ScanHotels Stadthafen, Am Strande 6, D-18055 Rostock\nOstseesparkasse Rostock | IBAN: DE64 1305 0000 0201 1632 33\n" \
+               "VAT: DE308742970 | HRB 20393\n" + "Beschreibung Betrag Position " * 40
+        text = lc.build_input([page], 6000, 0.5)
+        self.assertIn("ScanHotels Stadthafen", text); self.assertIn("DE308742970", text); self.assertIn("Ostseesparkasse", text)
+
     def test_review_accepts_german_and_legacy_verdicts(self):
         out = lc.parse_review("rechnung | BEHALTEN | Dokumenttyp\n2025 | ENTFERNEN | Jahr\nvertrag | KEEP | ok")
         self.assertEqual([("rechnung", "KEEP"), ("2025", "DROP"), ("vertrag", "KEEP")], [(e["tag"], e["verdict"]) for e in out])
