@@ -154,6 +154,23 @@ class BrowsingTests(unittest.TestCase):
         self.assertEqual(data["tags"], [{"value": "banking", "count": 1, "selected": True}])
         self.assertEqual(data["selected_file"]["id"], "b")
 
+    def test_type_facet_lists_present_types_by_count_and_filters_csv(self):
+        self.doggs.write_rows([
+            self.row("a", stored_path="2025/invoice.pdf"),
+            self.row("b", stored_path="2025/export.CSV", category="misc"),
+            self.row("c", stored_path="2025/sales.csv", category="misc"),
+            self.row("d", stored_path="2025/notes.pdf", category="misc"),
+            self.row("e", stored_path="2025/scan.pdf", category="misc"),
+        ])
+        data = self.client.get("/api/index").json
+        self.assertEqual(data["types"], [
+            {"value": "pdf", "count": 3, "selected": False},
+            {"value": "csv", "count": 2, "selected": False},
+        ])
+        filtered = self.client.get("/api/index?types=csv").json
+        self.assertEqual(sorted(row["id"] for row in filtered["files"]), ["b", "c"])
+        self.assertEqual(filtered["types"], [{"value": "pdf", "count": 3, "selected": False}, {"value": "csv", "count": 2, "selected": True}])
+
     def test_browse_omits_ocr_payload_but_search_and_details_keep_text(self):
         self.doggs.write_rows([self.row()])
         with patch.object(self.doggs, "read_settings", wraps=self.doggs.read_settings) as settings:

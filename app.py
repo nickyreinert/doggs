@@ -1730,7 +1730,7 @@ def api_index():
     response = jsonify({
         "years": [{"value": value, "count": count, "selected": value in years} for value, count in sorted(year_counts.items(), reverse=True)],
         "categories": [{"value": value, "count": category_counts[value], "selected": value in categories} for value in category_values],
-        "types": [{"value": value, "count": count, "selected": value in types} for value, count in sorted(type_counts.items())],
+        "types": [{"value": value, "count": count, "selected": value in types} for value, count in sorted(type_counts.items(), key=lambda item: (-item[1], item[0]))],
         "tags": [{"value": value, "count": count, "selected": value in tokens} for value, count in tag_counts.most_common(MAX_TOKEN_FACETS)],
         "duplicates_count": len(duplicate_hashes),
         "stale_count": sum(1 for row in rows if row.get("location") == "archive" and not row.get("is_duplicate") and classification_is_stale(row, current_version)),
