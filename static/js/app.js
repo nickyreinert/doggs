@@ -1144,6 +1144,9 @@ async function refreshStatus() {
     $('pipelineCount').textContent = p.waiting_count + ' waiting' + pauseState + (!p.paused && p.processing ? ' · ' + p.processing : '') + rescanProgress;
     $('pausePipelineLabel').textContent = uiText(p.paused ? 'resumePipeline' : 'pausePipeline');
     $('stopScan').hidden = !rescanActive;
+    const rc = s.reclassify || {}, rcRunning = rc.state === 'running';
+    $('rcStatus').hidden = !rcRunning;
+    if (rcRunning) $('rcStatusText').textContent = uiText('rcProgress', { current: rc.current || 0, total: rc.total || 0, ok: rc.ok || 0, ocr: rc.ocr_ran || 0, failed: rc.failed?.length ? uiText('rcFailed', { n: rc.failed.length, reasons: [...new Set(rc.failed.map(f => f.reason))].join('; ') }) : '' });
     $('ocrStatus').textContent = 'OCR ' + s.ocr_language + ': ' + (s.ocr_available ? 'available' : 'missing');
     const entries = p.waiting.map(x => '<li>' + x.name + ' · ' + Math.ceil(x.size / 1024) + ' KB · ' + x.state + '</li>');
     if (rescanActive) {
@@ -1157,7 +1160,10 @@ async function refreshStatus() {
   } catch {
     // Status unknown: do not guess about Ollama, keep it hidden.
     $('ollamaItem').hidden = true; $('modelStatus').textContent = uiText('statusUnavailable'); $('pipelineCount').textContent = '–';
+    $('rcStatus').hidden = true;
+    return null;
   }
+  return s;
 }
 
 const SETTINGS_TAB_ALIASES = { general: 'storage', schedule: 'processing', prompts: 'ai', 'external-api': 'integrations', layout: 'appearance' };

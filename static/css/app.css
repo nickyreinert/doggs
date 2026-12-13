@@ -572,11 +572,6 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
 .reclassify-body { display: flex; flex-direction: column; gap: 10px; padding: 14px 22px; overflow: auto; min-height: 0; }
 .reclassify-summary { margin: 0; font-weight: 600; }
 .reclassify-confirm { margin: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--highlight); color: var(--highlight-text); }
-.rc-progress { display: flex; align-items: center; gap: 10px; padding: 6px 12px 0; }
-.rc-progress[hidden] { display: none; }
-.rc-progress-track { flex: 1 1 auto; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
-.rc-progress-fill { height: 100%; width: 0; background: var(--accent, var(--text-2)); transition: width 0.4s ease; }
-.rc-progress-text { flex: 0 1 45%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .facet-item.unclassified { color: var(--danger); font-weight: 600; }
 
 /* Custom tooltip (static/js/tooltip.js) */

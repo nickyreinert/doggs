@@ -64,7 +64,7 @@ const UI = {
   rcConfirmText: ({ n, cost }) => `Re-classify ${n} documents with Claude now? Estimated cost at most ${cost}. The local daily budget only applies to automatic runs; this manual action runs at any time. Original files are never deleted; if a document fails, its previous results are kept. Progress is shown at the bottom of the page.`,
   rcAlreadyRunning: 'A re-classification is already running.',
   rcFailed: ({ n, reasons }) => ` · ${n} skipped (previous results are kept): ${reasons}`,
-  rcProgress: ({ current, total, ok, ocr, failed, state }) => `${current} / ${total} processed, ${ok} updated${ocr ? ` · OCR ran once for ${ocr} document(s) without stored text` : ''}${failed}${state === 'complete' ? ' · done' : state === 'cancelled' ? ' · stopped' : state === 'error' ? ' · error' : ''}`,
+  rcProgress: ({ current, total, ok, ocr, failed }) => `Re-classify: ${current} / ${total} processed, ${ok} updated${ocr ? ` · OCR ran once for ${ocr} document(s) without stored text` : ''}${failed}`,
   rcCouldNotStart: 'Could not be started.',
   rcUnknown: 'unknown',
   rcNothingSelected: 'Select one or more documents in the list first.',
