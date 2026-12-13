@@ -338,22 +338,14 @@
         </div>
         <div class="settings-card">
           <h4>LLM prompts</h4>
-          <p class="setting-hint">The document text is appended automatically. Keep the metadata answer JSON-compatible.</p>
-          <div class="setting">
-            <div class="label-row"><label for="metadataPrompt">Metadata extraction</label><button type="button" class="link-button" data-reset-prompt="metadata">Reset to default</button></div>
-            <textarea id="metadataPrompt" class="mono" rows="8"></textarea>
-          </div>
-          <div class="setting">
-            <div class="label-row"><label for="summaryPrompt">Full-text summary</label><button type="button" class="link-button" data-reset-prompt="summary">Reset to default</button></div>
-            <textarea id="summaryPrompt" class="mono" rows="6"></textarea>
-          </div>
+          <p class="setting-hint">The document text is appended automatically. Keep the answer JSON-compatible. One classification prompt serves Claude Haiku and the local LLM.</p>
           <div class="setting">
             <div class="label-row"><label for="reviewPrompt">Tag-Prüfung</label><button type="button" class="link-button" data-reset-prompt="review" data-reset-field="reviewPrompt" data-ui="promptResetButton">Standard wiederherstellen</button></div>
             <textarea id="reviewPrompt" class="mono" rows="10"></textarea>
-            <p class="setting-hint" data-ui="reviewPromptHint">Platzhalter: {tags} wird durch die Liste der Tags mit Anzahl der Dokumente ersetzt. Das Format TAG | KEEP oder DROP | Begründung muss erhalten bleiben. Leer lassen = eingebauter Standard.</p>
+            <p class="setting-hint" data-ui="reviewPromptHint">Platzhalter: {tags} wird durch die Liste der Tags mit Anzahl der Dokumente ersetzt. Das Format TAG | BEHALTEN oder ENTFERNEN | Begründung muss erhalten bleiben. Leer lassen = eingebauter Standard.</p>
           </div>
           <div class="setting">
-            <div class="label-row"><label for="claudeMetadataPrompt">Metadata extraction (Volltext)</label><button type="button" class="link-button" data-reset-prompt="claude_metadata" data-reset-field="claudeMetadataPrompt" data-ui="promptResetButton">Standard wiederherstellen</button></div>
+            <div class="label-row"><label for="claudeMetadataPrompt">Classification prompt (summary, tags, metadata)</label><button type="button" class="link-button" data-reset-prompt="claude_metadata" data-reset-field="claudeMetadataPrompt" data-ui="promptResetButton">Standard wiederherstellen</button></div>
             <textarea id="claudeMetadataPrompt" class="mono" rows="14"></textarea>
             <p class="setting-hint" data-ui="claudeMetadataPromptHint">Platzhalter: {vocabulary} = erlaubte Kategorien und Tags, {min_tags} und {max_tags} = Anzahl Tags, {summary_max} = maximale Länge der Zusammenfassung, {text} = Dokumenttext. Fehlt ein Platzhalter, wird sein Inhalt ans Ende angehängt. Leer lassen = eingebauter Standard.</p>
           </div>

@@ -139,43 +139,6 @@ RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed"
 QUEUE_LOCK = threading.Lock()
 RESCAN_STATE = {"state": "idle", "current": 0, "total": 0, "processing": "", "queue": [], "stop_requested": False, "error": ""}
 SCHEDULE_STATE = {"last_interval": 0.0, "daily_runs": set()}
-LEGACY_METADATA_PROMPT = "Return JSON: date (YYYY-MM-DD|null), classification (one lowercase word such as invoice), tags (array of 2-5 short lowercase hyphenated tags), slug (2-5 lowercase hyphenated words based on the useful tags), summary (one accurate <=160-character sentence). For a German invoice, tags should resemble rechnung, firma-sattig, darmstadt, rechnungsdatum — never fpdf, pdflib, printer, php, or linux."
-DEFAULT_METADATA_PROMPT = """
-
-You are an expert data extractor. Your ONLY output must be a valid, raw JSON object. Do not include markdown code blocks, conversational text, or explanations.
-
-Analyze the provided OCR document text and extract data strictly following these rules:
-- date: The primary document date in YYYY-MM-DD format (use null if not found).
-- classification: One lowercase category word (e.g., invoice, letter, receipt).
-- category: One configured high-level document category.
-- tags: Array of 2 to 5 lowercase-hyphenated specific facts found in the text (e.g., actual sender, city). Do not guess, make up tags, or use OCR/software artifact names.
-- slug: 2 to 5 lowercase-hyphenated words identifying the document.
-- summary: A single, accurate summary paragraph (maximum 160 characters).
-
-JSON Template:
-{
-  "date": null,
-  "classification": "",
-    "category": "",
-  "tags": [],
-  "slug": "",
-  "summary": ""
-}
-
-Document Text:
-
-"""
-DEFAULT_SUMMARY_PROMPT = """
-Summarize the core intent of this OCR document text in exactly one concise paragraph.
-
-Rules:
-- Include the most important facts: sender, recipient, main topic, and key figures (like amounts or deadlines).
-- Ignore OCR errors, random symbols, and boilerplate text.
-- Do not add information that is not in the text.
-- Output ONLY the summary paragraph. Do not include introductory phrases.
-
-Document text:
-"""
 
 def ensure_dirs():
     for path in (INCOMING_DIR, ARCHIVE_DIR, DATA_DIR, ERROR_DIR, DUPLICATE_DIR, TRASH_DIR, CSV_PATH.parent): path.mkdir(parents=True, exist_ok=True)
@@ -283,12 +246,8 @@ def read_settings():
     except (OSError, json.JSONDecodeError, AttributeError):
         data = {}
     prompts, schedule = data.get("prompts", {}), data.get("schedule", {})
-    metadata_prompt = str(prompts.get("metadata") or DEFAULT_METADATA_PROMPT)
-    # Upgrade the former prompt: its literal invoice example made small models copy
-    # those company/city values into unrelated documents.
-    if metadata_prompt == LEGACY_METADATA_PROMPT:
-        metadata_prompt = DEFAULT_METADATA_PROMPT
-    # Haiku prompts: an empty stored text means the built-in German default.
+    # Old stored keys "metadata" (former Ollama prompt) and "summary" are ignored: one classification prompt serves every backend.
+    # An empty stored text means the built-in German default.
     claude_metadata_prompt = llm_claude.metadata_template(prompts.get("claude_metadata"))
     review_prompt = llm_claude.review_template(prompts.get("review"))
     times = [value for value in schedule.get("daily_times", []) if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(value))]
@@ -302,7 +261,7 @@ def read_settings():
     share_url = str(external_api.get("smb_share_url") or "").strip().rstrip("/")
     favorite_tags = list(dict.fromkeys(canonical_tag(slugify(tag), aliases) for tag in tag_values(data.get("favorite_tags", [])) if slugify(tag) != "document"))
     recent_tags = list(dict.fromkeys(canonical_tag(slugify(tag), aliases) for tag in tag_values(data.get("recent_tags", [])) if slugify(tag) != "document"))[:MAX_RECENT_TAGS]
-    return {"ignored_tags": sorted(set(tag_values(data.get("ignored_tags", []))),), "favorite_tags": favorite_tags, "recent_tags": recent_tags, "tag_aliases": aliases, "categories": categories, "rules": rules, "external_api": {"port": PORT, "token_configured": bool(EXTERNAL_API_TOKEN), "smb_share_url": share_url}, "general": general, "general_configured": general_is_configured(raw_general), "general_locked": general_locked_fields(), "classification_version": parse_classification_version(data.get("classification_version")), "prompts": {"metadata": metadata_prompt, "summary": str(prompts.get("summary") or DEFAULT_SUMMARY_PROMPT), "claude_metadata": claude_metadata_prompt, "review": review_prompt},"schedule": {"mode": "daily" if schedule.get("mode") == "daily" else "interval", "interval_minutes": max(1, min(10080, int(schedule.get("interval_minutes", max(1, POLL_SECONDS // 60)) or 1))), "daily_times": sorted(set(times))}}
+    return {"ignored_tags": sorted(set(tag_values(data.get("ignored_tags", []))),), "favorite_tags": favorite_tags, "recent_tags": recent_tags, "tag_aliases": aliases, "categories": categories, "rules": rules, "external_api": {"port": PORT, "token_configured": bool(EXTERNAL_API_TOKEN), "smb_share_url": share_url}, "general": general, "general_configured": general_is_configured(raw_general), "general_locked": general_locked_fields(), "classification_version": parse_classification_version(data.get("classification_version")), "prompts": {"claude_metadata": claude_metadata_prompt, "review": review_prompt},"schedule": {"mode": "daily" if schedule.get("mode") == "daily" else "interval", "interval_minutes": max(1, min(10080, int(schedule.get("interval_minutes", max(1, POLL_SECONDS // 60)) or 1))), "daily_times": sorted(set(times))}}
 
 MAX_RECENT_TAGS = 12
 
@@ -785,6 +744,8 @@ def replace_extracted_result(row, heuristic, extracted, text, filename, keep_exi
     tags = tag_values(row.get("tokens", "")) if keep_generated else combined_tags(heuristic, extracted, text)
     if not (keep_generated and heuristic["classification"] == "document"):
         row["classification"] = slugify(heuristic["classification"] if heuristic["classification"] != "document" else extracted.get("classification") or "document")
+    if extracted.get("date"):  # the classification's own date drives the archived filename (update_generated_filename)
+        row["date"], row["year"] = extracted["date"], extracted["date"][:4]
     categories = read_settings()["categories"]
     category, category_source = choose_category(extracted, row["classification"], text, row, filename)
     suffix = Path(filename).suffix.lower().removeprefix(".")
@@ -878,7 +839,12 @@ def metered_runner(prompt, cfg):
     return result
 
 def claude_extract(text, path=None, ocr_clipped=False, runner=None):
-    """Metadata from the Claude CLI; returns {} (caller falls back to heuristics for the file name) on any failure.
+    """Metadata from the Claude CLI (Haiku); see extract_with. Claude calls are metered."""
+    return extract_with(runner or metered_runner, text, path, ocr_clipped)
+
+def extract_with(runner, text, path=None, ocr_clipped=False):
+    """The one classification step for every backend: the same German prompt and parser (llm_claude.classify), only the runner differs.
+    Returns {} (caller falls back to heuristics for the file name) on any failure.
 
     Input: the top half of page 1 from the text layer if present, otherwise the (cached) OCR `text`. `ocr_clipped` says that
     `text` already is only a top region of page 1. Pages of cached OCR text are separated by form feeds.
@@ -895,7 +861,7 @@ def claude_extract(text, path=None, ocr_clipped=False, runner=None):
                 pdf = llm_claude.pdf_input_pages(path, cfg["top_fraction"])
                 if pdf and len(pdf[0].strip()) >= 20: pages, clipped = pdf, True
             except Exception: log.warning("Could not read page layout of %s; using extracted text.", path)
-        result = llm_claude.classify(pages, cfg, vocab, runner=runner or metered_runner, first_page_clipped=clipped)
+        result = llm_claude.classify(pages, cfg, vocab, runner=runner, first_page_clipped=clipped)
     except Exception as error:
         log.warning("Claude extraction failed (%s); falling back.", error); return {}
     llm_claude.record_proposals(os.getenv("TAG_PROPOSALS_PATH") or BASE_DIR / "cache" / "tag_proposals.json", result["rejected_tags"])
@@ -904,24 +870,22 @@ def claude_extract(text, path=None, ocr_clipped=False, runner=None):
     if result["date"]: extracted["date"] = result["date"]
     return extracted
 
-def ollama_extract(text):
-    """Optional local LLM (Settings: Classification = Local LLM). Returns {} on any failure. Never counted in the Claude budget or usage log."""
+def ollama_runner(prompt, cfg):
+    """Send the shared classification prompt to the local LLM (Settings: Classification = Local LLM) and return its text. Not metered."""
+    system = "Antworte ausschließlich mit einem gültigen JSON-Objekt auf Deutsch. Übernimm Tags nur aus der vorgegebenen Liste. Lasse Unsicheres weg, statt zu raten."
+    payload = {"model": AI_MODEL, "stream": False, "format": "json", "options": {"temperature": 0, "num_predict": 400},
+               "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+    response = requests.post(f"{OLLAMA_URL.rstrip('/')}/api/chat", json=payload, timeout=AI_TIMEOUT)
+    return response.json().get("message", {}).get("content", "")
+
+def ollama_extract(text, path=None, ocr_clipped=False):
+    """Optional local LLM. Same prompt, parsing and normalisation as Claude (extract_with); returns {} on any failure."""
     if len(text.strip()) < 20: return {}
-    settings = read_settings(); prompt, categories = settings["prompts"]["metadata"], settings["categories"]
-    category_instruction = "Choose category as exactly one of: " + ", ".join(categories) + "."
-    payload = {"model": AI_MODEL, "stream": False, "format": "json", "options": {"temperature": 0, "num_predict": 260}, "messages": [{"role": "system", "content": "Return only valid JSON. Every extracted tag must be grounded in the supplied document text. Never copy names, places, or tag values from instructions. Omit uncertain data instead of guessing. Ignore PDF generators, software names, headers/footers, and OCR garbage. Write the summary in the document language. " + category_instruction}, {"role": "user", "content": prompt + "\n\nAdd a category field to the JSON response.\n\nDocument evidence:\n" + compact_prompt_text(text)}]}
-    try:
-        raw = requests.post(f"{OLLAMA_URL.rstrip('/')}/api/chat", json=payload, timeout=AI_TIMEOUT).json().get("message", {}).get("content", "")
-        match = re.search(r"\{.*\}", raw, re.S); data = json.loads(match.group() if match else raw)
-        extracted = {key: str(value).strip() for key, value in data.items() if key in {"date", "classification", "category", "slug", "summary"} and value not in (None, "", "null", "unknown")}
-        extracted["tags"] = tag_values(data.get("tags", []))
-        return extracted
-    except Exception:
-        log.warning("Ollama extraction failed; using deterministic heuristics."); return {}
+    return extract_with(ollama_runner, text, path, ocr_clipped)
 
 def classification_extractor(ocr_clipped=False):
     """The extract function for the selected backend, or None for heuristics only: (text, path) -> metadata dict."""
-    if CLASSIFY_BACKEND == "ollama": return lambda text, path=None: ollama_extract(text)
+    if CLASSIFY_BACKEND == "ollama": return lambda text, path=None: ollama_extract(text, path, ocr_clipped=ocr_clipped)
     if CLASSIFY_BACKEND == "claude": return lambda text, path=None: claude_extract(text, path, ocr_clipped=ocr_clipped)
     return None
 
@@ -2251,9 +2215,7 @@ def settings():
             current["classification_version"] = parse_classification_version(payload["classification_version"], current["classification_version"])
         prompts = payload.get("prompts", {})
         if isinstance(prompts, dict):
-            for key in ("metadata", "summary"):
-                if key in prompts: current["prompts"][key] = str(prompts[key]).strip() or (DEFAULT_METADATA_PROMPT if key == "metadata" else DEFAULT_SUMMARY_PROMPT)
-            # Haiku prompts: stored empty when unchanged or blank, so the built-in German default applies.
+            # Stored empty when unchanged or blank, so the built-in German default applies. Old keys in the payload are ignored.
             for key, default in (("claude_metadata", llm_claude.DEFAULT_METADATA_PROMPT), ("review", llm_claude.DEFAULT_REVIEW_PROMPT)):
                 if key in prompts:
                     text = str(prompts[key] or "").strip()
@@ -2267,7 +2229,7 @@ def settings():
             if isinstance(values, str): values = re.split(r"[\s,]+", values)
             if isinstance(values, list): current["schedule"]["daily_times"] = sorted(set(value for value in values if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(value))))
         write_settings(current); STATUS_CACHE["payload"] = None
-    return jsonify({**read_settings(), "prompt_defaults": {"metadata": DEFAULT_METADATA_PROMPT, "summary": DEFAULT_SUMMARY_PROMPT, "claude_metadata": llm_claude.DEFAULT_METADATA_PROMPT, "review": llm_claude.DEFAULT_REVIEW_PROMPT}})
+    return jsonify({**read_settings(), "prompt_defaults": {"claude_metadata": llm_claude.DEFAULT_METADATA_PROMPT, "review": llm_claude.DEFAULT_REVIEW_PROMPT}})
 
 @app.get("/api/settings/diagnostics")
 def settings_diagnostics():

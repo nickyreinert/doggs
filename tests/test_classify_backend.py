@@ -15,8 +15,8 @@ import claude_budget as cb
 
 BERLIN = cb.TIMEZONE
 NIGHT, DAY = datetime(2026, 12, 12, 3, 0, tzinfo=BERLIN), datetime(2026, 12, 12, 14, 0, tzinfo=BERLIN)
-CLAUDE_ANSWER = json.dumps({"date": "2024-03-05", "filename": "allianz-hausrat-beitrag", "category": "insurance", "tags": ["insurance", "deutsch", "household-insurance"], "summary": "Claude summary."})
-OLLAMA_ANSWER = {"message": {"content": json.dumps({"category": "insurance", "slug": "ollama-lokal", "summary": "Lokale Zusammenfassung.", "tags": ["insurance", "hausrat"]})}}
+CLAUDE_ANSWER = json.dumps({"date": "2024-03-05", "filename": "allianz-hausrat-beitrag", "category": "insurance", "tags": ["versicherung", "deutsch", "hausrat"], "summary": "Claude summary."})
+OLLAMA_ANSWER = {"message": {"content": json.dumps({"category": "insurance", "filename": "ollama-lokal", "summary": "Lokale Zusammenfassung.", "tags": ["versicherung", "hausrat"]})}}
 LONG_TEXT = "Allianz Hausratversicherung Beitragsanpassung zum Jahreswechsel Versicherungsnummer 12345 " * 3
 
 

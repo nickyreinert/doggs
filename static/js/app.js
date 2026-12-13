@@ -1157,7 +1157,7 @@ async function refreshStatus() {
 const SETTINGS_TAB_ALIASES = { general: 'storage', schedule: 'processing', prompts: 'ai', 'external-api': 'integrations', layout: 'appearance' };
 // Classifier choice and prompts at load time: changing them offers to bump the classification version on save.
 let loadedClassifier = '', loadedClassificationVersion = '1';
-const classifierSignature = () => JSON.stringify([$('generalClassifyBackend').value, $('metadataPrompt').value, $('summaryPrompt').value, $('reviewPrompt').value, $('claudeMetadataPrompt').value]);
+const classifierSignature = () => JSON.stringify([$('generalClassifyBackend').value, $('reviewPrompt').value, $('claudeMetadataPrompt').value]);
 let settingsDirty = false, settingsDefaults = {}, settingsDiagnostics = null;
 
 function settingsTabName(name) {
@@ -1442,8 +1442,6 @@ async function openSettings(updateUrl = true) {
   $('tagAliasSearch').value = '';
   renderTagAliases();
   populateGeneralSettings(s.general || {}, s.general_locked || {});
-  $('metadataPrompt').value = s.prompts.metadata;
-  $('summaryPrompt').value = s.prompts.summary;
   $('reviewPrompt').value = s.prompts.review;
   $('claudeMetadataPrompt').value = s.prompts.claude_metadata;
   $('classificationVersion').value = s.classification_version || 1;
@@ -1472,7 +1470,7 @@ async function saveSettings(event) {
     rules: collectRules(),
     external_api: { smb_share_url: $('smbShareUrl').value.trim() },
     classification_version: $('classificationVersion').value,
-    prompts: { metadata: $('metadataPrompt').value, summary: $('summaryPrompt').value, review: $('reviewPrompt').value, claude_metadata: $('claudeMetadataPrompt').value },
+    prompts: { review: $('reviewPrompt').value, claude_metadata: $('claudeMetadataPrompt').value },
     schedule: { mode: scheduleMode(), interval_minutes: $('intervalMinutes').value, daily_times: $('dailyTimes').value.split(/[\s,]+/).filter(Boolean) },
     general: { ...Object.fromEntries(Object.entries(GENERAL_FIELDS).map(([id, key]) => [key, $(id).value.trim()])), recursive_scan: $('generalRecursive').checked, ocr_auto: $('generalOcrAuto').checked }
   };

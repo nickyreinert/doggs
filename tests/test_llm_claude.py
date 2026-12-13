@@ -12,7 +12,7 @@ import llm_claude as lc
 VOCAB = lc.load_vocabulary()
 CFG = {"bin": "claude", "model": "haiku", "timeout": 5, "budget": 6000, "top_fraction": 0.5, "vocab_path": lc.DEFAULT_VOCAB_PATH}
 GOOD = {"date": "2024-03-05", "filename": "Allianz Hausrat/Beitragsanpassung.pdf", "category": "insurance",
-        "tags": ["Insurances", " household-insurance ", "rechnung", "tax", "tax-return", "lease", "contract", "medical"],
+        "tags": ["Versicherung", " kfz-versicherung ", "rechnung", "steuer", "steuererklaerung", "mietvertrag", "vertrag", "medizin"],
         "summary": "Allianz teilt eine Beitragsanpassung mit."}
 
 
@@ -24,7 +24,8 @@ class VocabularyFile(unittest.TestCase):
     def test_shipped_vocabulary_is_valid(self):
         self.assertNotIn("sonstiges", VOCAB["categories"])
         for name in ("karriere", "persoenlich", "familie"): self.assertIn(name, VOCAB["categories"])
-        self.assertIn("deutsch", VOCAB["tags"]); self.assertIn("childcare", VOCAB["tags"])
+        self.assertIn("deutsch", VOCAB["tags"]); self.assertIn("kita", VOCAB["tags"])
+        self.assertFalse(set(VOCAB["tags"]) & {"invoice", "insurance", "contract", "medical", "tax", "childcare"})  # tags are German labels only
         self.assertEqual({}, VOCAB["candidates"])
         for name in ("solar", "pet", "schaltjahr"): self.assertNotIn(name, VOCAB["tags"])
         self.assertLessEqual(len(VOCAB["tags"]), 80)
@@ -52,12 +53,13 @@ class Parsing(unittest.TestCase):
         self.assertLessEqual(len(r["summary"]), 300)
 
     def test_invalid_category_is_blank(self):
-        self.assertEqual("", lc.normalise_result({**GOOD, "category": "stuff", "tags": ["deutsch", "medical", "report"]}, VOCAB)["category"])
-        self.assertEqual("", lc.normalise_result({**GOOD, "category": "sonstiges", "tags": ["deutsch", "report"]}, VOCAB)["category"])
+        self.assertEqual("", lc.normalise_result({**GOOD, "category": "stuff", "tags": ["deutsch", "medizin", "bericht"]}, VOCAB)["category"])
+        self.assertEqual("", lc.normalise_result({**GOOD, "category": "sonstiges", "tags": ["deutsch", "bericht"]}, VOCAB)["category"])
 
-    def test_nearest_category_via_tag_or_alias(self):
-        self.assertEqual("invoice", lc.normalise_result({**GOOD, "category": "stuff", "tags": ["deutsch", "invoice"]}, VOCAB)["category"])
-        self.assertEqual("health-insurance", lc.nearest_category("Krankenkasse", [], VOCAB))
+    def test_nearest_category_only_from_the_listed_ids(self):
+        self.assertEqual("", lc.normalise_result({**GOOD, "category": "stuff", "tags": ["deutsch", "rechnung"]}, VOCAB)["category"])
+        self.assertEqual("", lc.nearest_category("Krankenkasse", [], VOCAB))
+        self.assertEqual("health-insurance", lc.nearest_category("health-insurance", [], VOCAB))
         self.assertEqual("", lc.nearest_category("", [], VOCAB))
 
     def test_prompt_forbids_places_names_and_unlisted_categories(self):
@@ -67,13 +69,25 @@ class Parsing(unittest.TestCase):
         self.assertNotIn("sonstiges", prompt)
         for name in ("karriere", "persoenlich", "familie"): self.assertIn(f"- {name}:", prompt)
 
-    def test_prompt_requires_german_tag_labels(self):
+    def test_prompt_lists_german_tag_labels_only(self):
         prompt = lc.build_prompt("Text " * 10, VOCAB)
-        self.assertIn("deutschen Label", prompt)
-        self.assertIn('"rechnung" für invoice', prompt)
-        self.assertIn("rechnung (invoice)", prompt)
-        self.assertEqual("rechnung", lc.german_tag_labels(VOCAB)["invoice"])
-        self.assertEqual(lc.normalise_tag("rechnung", VOCAB), "invoice")
+        self.assertIn("Tags: rechnung, quittung", prompt)
+        self.assertNotIn("(invoice)", prompt)
+        self.assertNotIn("englische", prompt)
+        self.assertEqual(lc.normalise_tag("rechnung", VOCAB), "rechnung")
+        self.assertNotIn("invoice", VOCAB["tags"])
+
+    def test_prompt_is_german(self):
+        for phrase in ("Du sortierst", "antworte NUR mit einem JSON-Objekt", "Alle Werte schreibst du auf Deutsch", "Erlaubte Werte", "Harte Regeln", "Übernimm die Tags genau so"):
+            self.assertIn(phrase, lc.DEFAULT_METADATA_PROMPT)
+        self.assertNotIn("Return", lc.DEFAULT_METADATA_PROMPT)
+        for phrase in ("BEHALTEN", "ENTFERNEN", "Kein anderer Text"):
+            self.assertIn(phrase, lc.DEFAULT_REVIEW_PROMPT)
+        self.assertNotIn("KEEP", lc.DEFAULT_REVIEW_PROMPT)
+
+    def test_review_accepts_german_and_legacy_verdicts(self):
+        out = lc.parse_review("rechnung | BEHALTEN | Dokumenttyp\n2025 | ENTFERNEN | Jahr\nvertrag | KEEP | ok")
+        self.assertEqual([("rechnung", "KEEP"), ("2025", "DROP"), ("vertrag", "KEEP")], [(e["tag"], e["verdict"]) for e in out])
 
     def test_cost_estimate(self):
         est = lc.estimate_cost(100, CFG, VOCAB, 1.0, 5.0)
@@ -87,28 +101,28 @@ class Parsing(unittest.TestCase):
 
 class Tags(unittest.TestCase):
     def test_cap_is_six(self):
-        tags, _, _ = lc.filter_tags(["invoice", "receipt", "reminder", "salary", "pension", "loan", "tax", "medical"], VOCAB)
+        tags, _, _ = lc.filter_tags(["rechnung", "quittung", "mahnung", "gehaltsabrechnung", "rente", "kredit", "steuer", "medizin"], VOCAB)
         self.assertEqual(6, len(tags))
 
     def test_normalisation_and_duplicates(self):
-        tags, _, _ = lc.filter_tags(["  Invoices ", "INVOICE", "Rechnung", "Health Insurance", "utilities", "Utility"], VOCAB)
-        self.assertEqual(["invoice", "health-insurance", "utilities"], tags)
+        tags, _, _ = lc.filter_tags(["  Rechnung ", "RECHNUNG", "Krankenversicherung", "Energie", "Energie!", "Krankenkasse"], VOCAB)
+        self.assertEqual(["rechnung", "krankenversicherung", "energie"], tags)  # Krankenkasse is a German synonym, not a translation
 
     def test_unknown_tags_dropped_and_reported(self):
-        tags, hits, rejected = lc.filter_tags(["invoice", "firma-xyz", "berlin", "solar"], VOCAB)
-        self.assertEqual(["invoice"], tags)
+        tags, hits, rejected = lc.filter_tags(["rechnung", "firma-xyz", "berlin", "solar", "invoice"], VOCAB)
+        self.assertEqual(["rechnung"], tags)  # English keys are not accepted, only German labels
         self.assertEqual([], hits)
-        self.assertEqual(["firma-xyz", "berlin", "solar"], rejected)
+        self.assertEqual(["firma-xyz", "berlin", "solar", "invoice"], rejected)
 
     def test_candidates_still_work_when_the_owner_adds_them(self):
         vocab = {**VOCAB, "candidates": {"solar": "pending"}}
-        tags, hits, _ = lc.filter_tags(["invoice", "solar"], vocab)
-        self.assertEqual((["invoice", "solar"], ["solar"]), (tags, hits))
+        tags, hits, _ = lc.filter_tags(["rechnung", "solar"], vocab)
+        self.assertEqual((["rechnung", "solar"], ["solar"]), (tags, hits))
 
     def test_garbage_input(self):
         self.assertEqual(([], [], []), lc.filter_tags(None, VOCAB))
-        self.assertEqual(["invoice"], lc.filter_tags("invoice, nonsense", VOCAB)[0])
-        self.assertEqual(["invoice"], lc.filter_tags([1, None, "invoice"], VOCAB)[0])
+        self.assertEqual(["rechnung"], lc.filter_tags("rechnung, nonsense", VOCAB)[0])
+        self.assertEqual(["rechnung"], lc.filter_tags([1, None, "rechnung"], VOCAB)[0])
 
     def test_proposals_are_bounded(self):
         with tempfile.TemporaryDirectory() as d:
@@ -163,7 +177,7 @@ class Classify(unittest.TestCase):
     def test_success(self):
         out = self.run_with(json.dumps({"result": json.dumps(GOOD), "is_error": False}))
         self.assertEqual(["insurance"], [out["category"]]); self.assertLessEqual(len(out["tags"]), 6)
-        self.assertIn("insurance", out["tags"])
+        self.assertIn("versicherung", out["tags"])
 
     def test_prompt_goes_to_stdin_with_haiku(self):
         with fake_cli(json.dumps({"result": json.dumps(GOOD)})) as run:
@@ -252,7 +266,7 @@ class PromptSettings(unittest.TestCase):
         self.assertNotIn("{min_tags}", prompt); self.assertNotIn("{max_tags}", prompt); self.assertNotIn("{summary_max}", prompt)
         self.assertIn(f"{VOCAB['min_tags']} bis {VOCAB['max_tags']} Tags", prompt)
         self.assertIn(f"höchstens {lc.SUMMARY_MAX} Zeichen", prompt)
-        self.assertIn("rechnung (invoice)", prompt)
+        self.assertIn("Tags: rechnung, quittung", prompt)
         self.assertIn("Rechnung von Allianz", prompt)
 
     def test_document_text_with_placeholder_syntax_is_not_expanded(self):
@@ -263,7 +277,7 @@ class PromptSettings(unittest.TestCase):
         prompt = lc.build_prompt("Dokumenttext", VOCAB, template="Nur Anweisung ohne Platzhalter.")
         self.assertTrue(prompt.startswith("Nur Anweisung ohne Platzhalter."))
         self.assertIn("Dokumenttext", prompt)
-        self.assertIn("rechnung (invoice)", prompt)
+        self.assertIn("Tags: rechnung, quittung", prompt)
 
     def test_classify_uses_stored_prompt_from_cfg(self):
         seen = {}
@@ -284,16 +298,16 @@ class Consolidation(unittest.TestCase):
     def test_report(self):
         import consolidate_tags as ct
         from collections import Counter
-        counts = Counter({"invoice": 50, "rechnung": 20, "invoicess": 1, "krankenkasse": 9, "versicherungsbeitraege": 1, "elternzeit": 6, "elternzeiten": 3,
+        counts = Counter({"rechnung": 50, "rechnungen": 20, "rechnunge": 1, "krankenkasse": 9, "versicherungsbeitraege": 1, "elternzeit": 6, "elternzeiten": 3,
                           "einmalig": 1, "zufall": 2, "firma-muster": 2})
         report = ct.consolidate(counts, VOCAB, rare=2)
-        self.assertEqual("invoice", report["map"]["rechnung"]["to"])
-        self.assertEqual("health-insurance", report["map"]["krankenkasse"]["to"])
+        self.assertEqual("rechnung", report["map"]["rechnungen"]["to"])
+        self.assertEqual("krankenversicherung", report["map"]["krankenkasse"]["to"])
         self.assertEqual("elternzeit", report["map"]["elternzeiten"]["to"])
         self.assertEqual({"einmalig", "zufall", "firma-muster", "versicherungsbeitraege"} & {d["tag"] for d in report["drop"]}, {"einmalig", "zufall", "firma-muster", "versicherungsbeitraege"})
         self.assertEqual(["elternzeit"], [r["tag"] for r in report["review"]])
-        self.assertEqual(9, report["review"][0]["documents"])
-        self.assertNotIn("rechnung", report["proposed_aliases"])  # already an alias in the vocabulary
+        self.assertEqual(9, report["review"][0]["documents"])  # elternzeit 6 + mapped elternzeiten 3
+        self.assertNotIn("rechnung", report["proposed_aliases"])  # already a tag of the vocabulary
 
     def test_row_tags_respects_removed(self):
         import consolidate_tags as ct
