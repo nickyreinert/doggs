@@ -111,6 +111,7 @@ function syncUrl(push = false) {
   if (state.tags.size) p.set('tags', [...state.tags].join(','));
   if (state.duplicates) p.set('duplicates', '1');
   if (state.missingOcr) p.set('missing_ocr', '1');
+  if (state.stale) p.set('stale', '1');
   if (state.extraction) p.set('extraction', state.extraction);
   if (state.demo) p.set('demo', 'true');
   const documentId = state.selected?.id || state.requestedDocument;
@@ -163,6 +164,7 @@ function browseParams() {
   if (state.tags.size) p.set('tokens', [...state.tags].join(','));
   if (state.duplicates) p.set('duplicates', '1');
   if (state.missingOcr) p.set('missing_ocr', '1');
+  if (state.stale) p.set('stale', '1');
   if (state.extraction) p.set('extraction', state.extraction);
   if (state.demo) p.set('demo', 'true');
   p.set('limit', PAGE_SIZE);

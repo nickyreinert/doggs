@@ -67,6 +67,14 @@ class Parsing(unittest.TestCase):
         self.assertNotIn("sonstiges", prompt)
         for name in ("karriere", "persoenlich", "familie"): self.assertIn(f"- {name}:", prompt)
 
+    def test_prompt_requires_german_tag_labels(self):
+        prompt = lc.build_prompt("Text " * 10, VOCAB)
+        self.assertIn("Write every tag in German", prompt)
+        self.assertIn('"rechnung" for "invoice"', prompt)
+        self.assertIn("rechnung (invoice)", prompt)
+        self.assertEqual("rechnung", lc.german_tag_labels(VOCAB)["invoice"])
+        self.assertEqual(lc.normalise_tag("rechnung", VOCAB), "invoice")
+
     def test_cost_estimate(self):
         est = lc.estimate_cost(100, CFG, VOCAB, 1.0, 5.0)
         self.assertEqual(100, est["documents"]); self.assertGreater(est["usd"], 0)

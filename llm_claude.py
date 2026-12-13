@@ -209,9 +209,18 @@ def pdf_input_pages(path, top_fraction=0.5, max_pages=60):
 
 # --- prompt, CLI, parsing -------------------------------------------------------------
 
+def german_tag_labels(vocab):
+    """The German label of each tag: its first German alias in config/tags.json (e.g. invoice -> rechnung)."""
+    labels = {}
+    for alias, canonical in vocab["aliases"].items():
+        if canonical in vocab["tags"]: labels.setdefault(canonical, alias)
+    return labels
+
+
 def build_prompt(evidence, vocab, hint_date=""):
     categories = "\n".join(f"- {k}: {v}" for k, v in vocab["categories"].items())
-    tags = ", ".join(vocab["tags"])
+    labels = german_tag_labels(vocab)
+    tags = ", ".join(f"{labels[k]} ({k})" if k in labels else k for k in vocab["tags"])
     return f"""You file scanned paperwork (mostly German) in a personal archive. Read the document excerpt and return ONLY one JSON object, no markdown and no commentary.
 
 Fields:
@@ -219,7 +228,7 @@ Fields:
 - "filename": 3 to 6 lowercase words joined by hyphens, ASCII only, without extension and without date. Name sender and subject, e.g. "allianz-hausratversicherung-beitragsanpassung".
 - "category": exactly one of these slugs, always the best fit; there is no catch-all and no other value is allowed:
 {categories}
-- "tags": {vocab["min_tags"]} to {vocab["max_tags"]} tags, chosen ONLY from this list, most relevant first, singular: {tags}
+- "tags": {vocab["min_tags"]} to {vocab["max_tags"]} tags, chosen ONLY from this list, most relevant first, singular. Write every tag in German, using the German label before the brackets (e.g. "rechnung" for "invoice"); the English key in brackets is for reference only, never output it when a German label is given: {tags}
 - "summary": one or two sentences in the document's language, at most {SUMMARY_MAX} characters, optimised for later full-text search (sender, subject, key facts, amounts, deadlines).
 
 Hard rules:
