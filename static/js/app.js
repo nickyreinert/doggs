@@ -1556,7 +1556,6 @@ function togglePipeline() { setPipelineOpen(!$('pipeline').classList.contains('o
 
 // A tab opens the footer on that tab; a click on the rest of the title bar toggles it and keeps the last tab.
 function selectPipelineTab(tab) { pipelineTab = tab; renderPipeline(); setPipelineOpen(true) }
-}
 
 $('sidebarToggle').onclick = () => setSidebar(root.classList.contains('sidebar-closed'));
 $('sidebarScrim').onclick = () => setSidebar(false);
