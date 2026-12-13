@@ -1529,8 +1529,11 @@ function renderPipeline() {
   const waiting = pipelineTab === 'waiting';
   $('tabWaiting').setAttribute('aria-selected', String(waiting));
   $('tabUnsupported').setAttribute('aria-selected', String(!waiting));
+  // Waiting rows (backlog, including the documents being processed) show the full path as selectable text on a second line, no tooltip.
   const rows = waiting ? pipelineRows.waiting.map(r => {
-    const li = document.createElement('li'); li.textContent = r.name + ' · ' + r.state; setTip(li, r.path); return li;
+    const li = document.createElement('li'), name = document.createElement('span'), path = document.createElement('span');
+    li.className = 'pipeline-row pipeline-stacked'; name.className = 'pipeline-name'; path.className = 'pipeline-path';
+    name.textContent = r.name + ' · ' + r.state; path.textContent = r.path; li.append(name, path); return li;
   }) : pipelineRows.unsupported.map(u => {
     const li = document.createElement('li'), name = document.createElement('span'), path = document.createElement('span');
     li.className = 'pipeline-row'; name.className = 'pipeline-name'; path.className = 'pipeline-path';

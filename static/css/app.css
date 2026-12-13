@@ -446,6 +446,9 @@ input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 0; pa
 .pipeline-row { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
 .pipeline-name { color: var(--text); white-space: nowrap; }
 .pipeline-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+/* Waiting rows: name and status on the first line, the full path wrapped below in smaller muted text (selectable). */
+.pipeline-row.pipeline-stacked { flex-direction: column; align-items: flex-start; gap: 0; }
+.pipeline-stacked .pipeline-path { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; font-size: 11px; }
 .pipeline-empty { list-style: none; margin-left: -18px; color: var(--text-3); }
 .pipeline-error { margin-top: 6px; color: var(--danger); }
 
