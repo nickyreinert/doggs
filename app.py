@@ -2297,6 +2297,42 @@ def delete_tag_alias(tag):
     settings = read_settings(); settings["tag_aliases"].pop(slugify(tag), None); write_settings(settings)
     return jsonify({"tag_aliases": settings["tag_aliases"]})
 
+def tag_counts():
+    settings = read_settings()
+    return Counter(tag for row in read_rows() for tag in row_tags(row, settings))
+
+@app.get("/api/tags/review")
+def tag_review_info():
+    """How many tags a review covers and how many Claude calls it takes. Calls nothing."""
+    n = len(tag_counts())
+    return jsonify({"tags": n, "calls": -(-n // llm_claude.REVIEW_BATCH), "batch": llm_claude.REVIEW_BATCH, "budget": claude_status()})
+
+@app.post("/api/tags/review")
+def tag_review_run():
+    """Claude suggests KEEP or DROP for every tag. Review only: nothing is changed (see /api/tags/review/apply)."""
+    if (request.get_json(silent=True) or {}).get("confirm") is not True: return jsonify({"message": "Confirmation required.", "budget": claude_status()}), 400
+    cfg = llm_claude.settings_from_env()
+    if not shutil.which(cfg["bin"]): return jsonify({"message": "Claude CLI not found (CLAUDE_BIN)."}), 503
+    counts = tag_counts()
+    try:
+        with claude_usage.run(CLAUDE_USAGE_PATH, "tag_review", now=current_time()): entries = llm_claude.review_tags(counts, cfg, runner=metered_runner)
+    except llm_claude.ClaudeError as error: return jsonify({"message": f"Review failed: {error}"}), 502
+    return jsonify({"entries": entries, "reviewed": len(entries), "tags": len(counts), "budget": claude_status()})
+
+@app.post("/api/tags/review/apply")
+@index_transaction
+def tag_review_apply():
+    """Owner-confirmed removal of the given tags: hidden everywhere (ignored tags, undoable in settings) and removed from custom tags."""
+    payload = request.get_json(silent=True) or {}
+    tags = list(dict.fromkeys(tag_values(payload.get("tags", []))))
+    if payload.get("confirm") is not True or payload.get("expected_count") != len(tags) or not tags: return jsonify({"applied": 0, "message": "Confirmation with the tag count required."}), 400
+    rows, drop = read_rows(), set(tags)
+    for row in rows:
+        if drop & set(custom_tags(row)): row["tags"] = " ".join(t for t in custom_tags(row) if t not in drop)
+    write_rows(rows)
+    save_ignored_tags(list(ignored_tags()) + tags)
+    return jsonify({"applied": len(tags)})
+
 @app.get("/api/claude/budget")
 def claude_budget_route():
     """Window and local budget estimate, shown before every manual Claude action."""

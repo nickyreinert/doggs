@@ -615,3 +615,6 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
 
 /* Extraction status mark per document: dot (+ label) green = extracted with the current method, amber = old or unmarked. */
 #extractionStatus { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tag-review-row { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+.tag-review-row .meta { flex: 1; }
+.tag-review-drop { font-weight: 600; }

@@ -48,6 +48,16 @@ const UI = {
   rescanLabelAll: 'Re-scan all',
   rescanTipSelected: ({ n }) => `Re-scans the ${n} selected document${n === 1 ? '' : 's'} only: quick OCR of the first page and heuristics (date, tags, filename). Does NOT call Claude and causes no Claude cost. (Ctrl+R)`,
   rescanTipAll: 'No documents are selected, so this re-scans the whole archive (all documents): quick OCR of the first page and heuristics (date, tags, filename). Does NOT call Claude and causes no Claude cost. Select documents first to re-scan only those. (Ctrl+R)',
+  // Tag review dialog
+  trSummary: ({ tags, calls }) => `${tags} tags in the archive; the review takes ${calls} Claude call(s).`,
+  trStart: 'Start review',
+  trRunning: 'Asking Claude...',
+  trFailed: ({ message }) => message || 'The review failed.',
+  trResult: ({ drop, keep }) => `${drop} suggested to drop, ${keep} to keep. Tick the tags to remove; nothing is changed until you click Apply.`,
+  trApply: ({ n }) => `Apply (${n})`,
+  trApplyConfirm: ({ n }) => `Remove ${n} tags now? They are hidden everywhere and removed from custom tags of all documents. Documents and files are not deleted.`,
+  trApplyConfirmButton: ({ n }) => `Confirm: remove ${n} tags`,
+  trApplied: ({ n }) => `${n} tags removed.`,
   // Re-classify dialog
   rcSummary: ({ n, cost, model, remaining }) => `${n} documents selected · estimated cost at most ${cost}${model ? ` (model ${model})` : ''}${remaining == null ? '' : ` · remaining budget today about ${remaining} EUR (local estimate; the Claude CLI does not show the real quota)`}`,
   rcRun: 'Re-classify',

@@ -320,3 +320,48 @@ def classify(pages_or_text, cfg=None, vocab=None, fallback_date="", runner=run_c
     evidence = build_input(pages, cfg["budget"], cfg["top_fraction"], first_page_clipped)
     if len(evidence.strip()) < 20: raise ClaudeError("not enough text to classify")
     return normalise_result(parse_response(runner(build_prompt(evidence, vocab), cfg)), vocab, fallback_date)
+
+
+REVIEW_BATCH = 100
+REVIEW_REASON_MAX = 160
+
+
+def build_review_prompt(batch):
+    """Prompt asking for KEEP/DROP per tag. `batch` is a list of (tag, document_count)."""
+    lines = "\n".join(f"{tag} ({count})" for tag, count in batch)
+    return f"""You review tags of a personal document archive (mostly German). A tag must give context about the content.
+KEEP: document types (e.g. Rechnung, Vertrag), names of senders, people or companies, and topics.
+DROP: years and dates (e.g. 2025), places (e.g. Berlin), generic filler, invoice dates or amounts, anything that describes no content.
+Names of people or companies are always KEEP.
+Classify EVERY tag below. Answer with one line per tag, exactly: TAG | KEEP or DROP | one-line reason. No other text.
+
+Tags (document count):
+{lines}"""
+
+
+def parse_review(raw, allowed=None):
+    """Turn the answer into [{"tag", "verdict", "reason"}]. Lines that are malformed, repeated or name a tag outside `allowed` are ignored."""
+    seen, out = set(), []
+    for line in str(raw or "").splitlines():
+        parts = [part.strip() for part in line.strip().lstrip("-*• ").split("|", 2)]
+        if len(parts) < 2: continue
+        tag, verdict = parts[0].strip("`\"' "), parts[1].strip("`*\"' ").upper()
+        if not tag or verdict not in ("KEEP", "DROP") or tag in seen: continue
+        if allowed is not None and tag not in allowed: continue
+        seen.add(tag)
+        out.append({"tag": tag, "verdict": verdict, "reason": (parts[2] if len(parts) > 2 else "")[:REVIEW_REASON_MAX]})
+    return out
+
+
+def review_tags(counts, cfg=None, runner=run_cli, batch_size=REVIEW_BATCH):
+    """Ask Claude about every tag in `counts` ({tag: documents}), batch_size tags per call. Returns the parsed entries with counts.
+    Review only: nothing is changed. A failing batch raises ClaudeError."""
+    cfg = cfg or settings_from_env()
+    items = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    result = []
+    for start in range(0, len(items), batch_size):
+        batch = items[start:start + batch_size]
+        known = {tag for tag, _ in batch}
+        for entry in parse_review(runner(build_review_prompt(batch), cfg), known):
+            result.append({**entry, "count": counts[entry["tag"]]})
+    return result
