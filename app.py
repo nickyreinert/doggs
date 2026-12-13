@@ -1686,9 +1686,14 @@ def smb_url_for_row(row):
     if not share_url or row.get("location") != "archive": return ""
     return urljoin(share_url + "/", quote(row.get("stored_path", ""), safe="/"))
 
+def document_web_urls(row):
+    """Absolute links to the existing /file (original) and /preview (inline view) routes, on the host that served the request."""
+    base, row_id = request.host_url.rstrip("/"), quote(row.get("id", ""), safe="")
+    return {"download_url": f"{base}/file?id={row_id}", "preview_url": f"{base}/preview?id={row_id}"}
+
 def external_document(row):
     """Return the intentionally limited document representation for external LLMs."""
-    return {"id": row.get("id", ""), "name": Path(row.get("stored_path", "")).name, "date": row.get("date", ""), "year": row.get("year", ""), "category": row.get("category", ""), "classification": row.get("classification", ""), "tags": document_tags(row), "summary": row.get("summary", ""), "smb_url": smb_url_for_row(row)}
+    return {"id": row.get("id", ""), "name": Path(row.get("stored_path", "")).name, "date": row.get("date", ""), "year": row.get("year", ""), "category": row.get("category", ""), "classification": row.get("classification", ""), "tags": document_tags(row), "summary": row.get("summary", ""), "smb_url": smb_url_for_row(row), **document_web_urls(row)}
 
 def duplicate_group_id(row):
     return (row.get("is_duplicate") and row.get("duplicate_of")) or row.get("id")
@@ -2013,14 +2018,14 @@ MCP_FILTER_SCHEMA = {
 }
 MCP_TOOLS = [
     {"name": "search_documents", "title": "Search documents",
-     "description": "Search the personal document archive (mostly German letters, invoices, contracts, insurance, tax and bank documents) by meaning and keywords across the full document text. Returns matching documents with metadata, summary and the best matching passages. Query in German for best results; use get_document_text to read a full document.",
+     "description": "Search the personal document archive (mostly German letters, invoices, contracts, insurance, tax and bank documents) by meaning and keywords across the full document text. Returns matching documents with metadata, summary, the best matching passages, and download_url (original file) and preview_url (inline view) links. Query in German for best results; use get_document_text to read a full document.",
      "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "What to look for, in natural language or keywords."}, "mode": {"type": "string", "enum": ["hybrid", "keyword", "semantic"], "default": "hybrid"}, "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10}, **MCP_FILTER_SCHEMA}, "required": ["query"]},
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
     {"name": "list_documents", "title": "List documents",
-     "description": "List archived documents (newest first) matching year/category/tag filters, without a text query.",
+     "description": "List archived documents (newest first) matching year/category/tag filters, without a text query. Each document includes download_url and preview_url links.",
      "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}, **MCP_FILTER_SCHEMA}},
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
-    {"name": "get_document", "title": "Get document", "description": "Metadata and summary of one document by id.",
+    {"name": "get_document", "title": "Get document", "description": "Metadata, summary, download_url (original file) and preview_url (inline view) of one document by id.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
     {"name": "get_document_text", "title": "Read document text",
@@ -2030,7 +2035,7 @@ MCP_TOOLS = [
     {"name": "list_catalog", "title": "List years, categories and tags", "description": "Valid filter values (years, categories, most common tags) with document counts.",
      "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": True, "openWorldHint": False}},
 ]
-MCP_INSTRUCTIONS = "DOGGS is a read-only personal document archive, mostly in German. Use search_documents first (German queries work best), then get_document_text to read a document before answering questions about its contents. Cite document names and dates."
+MCP_INSTRUCTIONS = "DOGGS is a read-only personal document archive, mostly in German. Use search_documents first (German queries work best), then get_document_text to read a document before answering questions about its contents. Cite document names and dates. Each document has a download_url (original file) and a preview_url (inline view); when you refer the user to a document, give them download_url as a clickable link."
 
 def external_catalog_payload():
     rows = [row for row in read_rows() if row.get("location") == "archive"]

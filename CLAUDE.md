@@ -8,10 +8,11 @@ Use DOGGS as a read-only local document archive. The API is disabled until the D
 - Authentication: `Authorization: Bearer <EXTERNAL_API_TOKEN>`
 - Do not send the bearer token in URLs, prompts, logs, or committed files.
 - The API returns `smb_url` pointers for original documents. Open those through the SMB client only when the user needs the source file.
+- Every document also carries `download_url` and `preview_url`, absolute links served by DOGGS itself. Give `download_url` to the user as a link when they want the file.
 
 ## MCP
 
-If the client supports MCP, connect to `http://<doggs-host>:<PORT>/api/external/v1/mcp` (Streamable HTTP, same bearer token) and use its tools: `search_documents`, `list_documents`, `get_document`, `get_document_text`, `list_catalog`. Clients that only launch local servers can use `mcp_stdio.py` with `DOGGS_URL` and `DOGGS_TOKEN` set.
+If the client supports MCP, connect to `http://<doggs-host>:<PORT>/api/external/v1/mcp` (Streamable HTTP, same bearer token) and use its tools: `search_documents`, `list_documents`, `get_document`, `get_document_text`, `list_catalog`. Each document includes `download_url` (original file) and `preview_url` (inline view). When you refer the user to a document, give them `download_url` as a clickable link. Clients that only launch local servers can use `mcp_stdio.py` with `DOGGS_URL` and `DOGGS_TOKEN` set.
 
 ## Workflow
 

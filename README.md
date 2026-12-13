@@ -212,6 +212,8 @@ ollama pull jina/jina-embeddings-v2-base-de
 
 The same token also enables a [Model Context Protocol](https://modelcontextprotocol.io) server at `/api/external/v1/mcp`, using the Streamable HTTP transport. It offers the read-only tools `search_documents`, `list_documents`, `get_document`, `get_document_text`, and `list_catalog`.
 
+Each document in the results carries `download_url` (the original file, served by DOGGS at `/file?id=<id>`) and `preview_url` (inline view at `/preview?id=<id>`), both absolute links on the host that served the request. Clients should give the user `download_url` as a clickable link. The same fields appear in the REST document responses. `smb_url` is unchanged.
+
 Claude Code:
 
 ```bash
