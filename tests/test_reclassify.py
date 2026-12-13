@@ -7,6 +7,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 
+class FakeWorker:
+    """Stands in for the run thread: start() does nothing, is_alive() reports whether a run is still going."""
+    def __init__(self, alive=False): self.alive = alive
+    def start(self): self.alive = True
+    def is_alive(self): return self.alive
+
+
 class ReclassifyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -118,7 +125,7 @@ class ReclassifyTests(unittest.TestCase):
     def test_start_requires_confirmation_and_matching_count(self):
         self.seed(self.row("a"), self.row("b", name="b.pdf"))
         started = []
-        with patch.object(self.doggs.threading, "Thread", side_effect=lambda **kw: started.append(kw) or type("T", (), {"start": lambda self: None})()), \
+        with patch.object(self.doggs.threading, "Thread", side_effect=lambda **kw: started.append(kw) or FakeWorker()), \
              patch.object(self.doggs.shutil, "which", return_value="/usr/bin/claude"):
             post = lambda **body: self.client.post("/api/reclassify", json=body)
             self.assertEqual(400, post(ids=["a"]).status_code)
@@ -135,6 +142,35 @@ class ReclassifyTests(unittest.TestCase):
         with patch.object(self.doggs.shutil, "which", return_value=None):
             self.assertEqual(503, self.client.post("/api/reclassify", json={"ids": ["a"], "confirm": True, "expected_count": 1}).status_code)
         self.assertEqual("idle", self.doggs.RECLASSIFY_STATE["state"])
+
+    def test_stale_running_state_without_a_live_worker_does_not_block_a_new_run(self):
+        self.seed(self.row("a"))
+        self.addCleanup(setattr, self.doggs, "RECLASSIFY_WORKER", None)
+        self.doggs.RECLASSIFY_STATE.update(state="running", current=1, total=3)  # the run ended without resetting its state
+        self.doggs.RECLASSIFY_WORKER = None
+        self.doggs.STATUS_CACHE["payload"] = None
+        self.assertEqual("idle", self.client.get("/api/status").get_json()["reclassify"]["state"])
+        worker = FakeWorker()
+        with patch.object(self.doggs.threading, "Thread", return_value=worker) as thread, patch.object(self.doggs.shutil, "which", return_value="/usr/bin/claude"):
+            response = self.client.post("/api/reclassify", json={"ids": ["a"], "confirm": True, "expected_count": 1})
+        self.assertEqual(200, response.status_code); self.assertTrue(response.get_json()["started"])
+        thread.assert_called_once(); self.assertIs(worker, self.doggs.RECLASSIFY_WORKER)
+        self.assertEqual("running", self.doggs.RECLASSIFY_STATE["state"])
+
+    def test_live_worker_blocks_a_second_run(self):
+        self.seed(self.row("a"))
+        self.addCleanup(setattr, self.doggs, "RECLASSIFY_WORKER", None)
+        self.doggs.RECLASSIFY_STATE.update(state="running")
+        self.doggs.RECLASSIFY_WORKER = FakeWorker(alive=True)
+        with patch.object(self.doggs.threading, "Thread") as thread, patch.object(self.doggs.shutil, "which", return_value="/usr/bin/claude"):
+            self.assertEqual(409, self.client.post("/api/reclassify", json={"ids": ["a"], "confirm": True, "expected_count": 1}).status_code)
+        thread.assert_not_called()
+
+    def test_worker_exit_without_final_state_resets_running(self):
+        self.seed(self.row("a"))
+        with patch.object(self.doggs, "reclassify_one", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt): self.doggs.run_reclassify(["a"])
+        self.assertEqual("error", self.doggs.RECLASSIFY_STATE["state"]); self.assertFalse(self.doggs.reclassify_running())
 
     # --- writing results -------------------------------------------------------------------
     def test_success_goes_through_pipeline_and_keeps_file(self):

@@ -181,10 +181,10 @@
 </div>
 <footer class="statusbar">
   <div class="footer-bar">
-    <div class="footer-status" id="footerTitle" role="button" tabindex="0" aria-expanded="false" aria-controls="pipeline" data-tip="Click to expand or collapse the waiting and unsupported files (Ctrl+Space)">
+    <div class="footer-status" id="footerTitle" role="button" tabindex="0" aria-expanded="false" aria-controls="pipeline" data-tip="Click to expand or collapse the processing and unsupported files (Ctrl+Space)">
       <span class="status-item" id="ollamaItem" hidden><span class="dot" id="ollamaDot"></span><span id="ollamaStatus">Search: Ollama</span></span>
       <span class="status-item" id="classifyStatus" tabindex="0"></span>
-      <button type="button" class="status-tab" id="waitingTab" data-tab="waiting" data-tip="Documents still in the pipeline: inbox, OCR, classification, re-scan and re-classify. Click to show the list.">Waiting: …</button>
+      <button type="button" class="status-tab" id="processingTab" data-tab="processing" data-tip="Documents still in the pipeline (being processed or waiting): inbox, OCR, classification, re-scan and re-classify. Click to show the list.">Processing: …</button>
       <button type="button" class="status-tab" id="unsupportedTab" data-tab="unsupported" data-tip="Files the pipeline cannot read. They stay in the incoming folder until they are fixed or moved. Click to show the list.">Unsupported: …</button>
       <span class="status-item" id="rcStatus" role="status" aria-live="polite" hidden><span id="rcStatusText"></span></span>
     </div>
@@ -200,7 +200,7 @@
   </div>
   <div class="pipeline" id="pipeline">
     <div class="pipeline-tabs" role="tablist">
-      <button type="button" role="tab" class="pipeline-tab" id="tabWaiting" data-tab="waiting" aria-selected="true" aria-controls="pipelineList">Waiting</button>
+      <button type="button" role="tab" class="pipeline-tab" id="tabProcessing" data-tab="processing" aria-selected="true" aria-controls="pipelineList">Processing</button>
       <button type="button" role="tab" class="pipeline-tab" id="tabUnsupported" data-tab="unsupported" aria-selected="false" aria-controls="pipelineList">Unsupported</button>
     </div>
     <ul class="pipeline-list" id="pipelineList"></ul>

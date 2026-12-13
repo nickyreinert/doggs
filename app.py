@@ -136,6 +136,18 @@ FULL_SCAN_STATE = {}
 OCR_SCAN_STATE = {}
 NORMAL_SCAN_STATE = {}
 RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0, "queue": [], "queue_paths": [], "phase": "", "done": []}  # phase: current row's step; done: "fertig"/"fehlgeschlagen" per finished row
+RECLASSIFY_WORKER = None  # the thread running the current re-classify; "running" counts only while this thread is alive
+RECLASSIFY_LOCK = threading.Lock()
+
+def reclassify_running():
+    """True only while the state says running AND its worker thread is alive. A stale "running" state blocks nothing."""
+    return RECLASSIFY_STATE["state"] == "running" and RECLASSIFY_WORKER is not None and RECLASSIFY_WORKER.is_alive()
+
+def reclassify_snapshot():
+    """RECLASSIFY_STATE for the API, reporting "idle" when a "running" state has no live worker."""
+    snapshot = dict(RECLASSIFY_STATE)
+    if snapshot["state"] == "running" and not reclassify_running(): snapshot["state"] = "idle"
+    return snapshot
 QUEUE_LOCK = threading.Lock()
 RESCAN_STATE = {"state": "idle", "current": 0, "total": 0, "processing": "", "queue": [], "queue_paths": [], "stop_requested": False, "error": ""}
 SCHEDULE_STATE = {"last_interval": 0.0, "daily_runs": set()}
@@ -1082,6 +1094,10 @@ def run_reclassify(row_ids, extractor=None):
     except Exception as exc:
         log.exception("Re-classification failed"); RECLASSIFY_STATE.update(state="error", failed=RECLASSIFY_STATE["failed"] + [{"id": "", "reason": str(exc)}])
     finally:
+        # Any exit that did not set a final state (BaseException, early return) must not leave "running" behind.
+        if RECLASSIFY_STATE["state"] == "running":
+            RECLASSIFY_STATE.update(state="error", failed=RECLASSIFY_STATE["failed"] + [{"id": "", "reason": "re-classification ended unexpectedly"}])
+        RECLASSIFY_STATE["phase"] = ""
         STATUS_CACHE["payload"] = None
 
 def run_bulk_rescan(row_ids):
@@ -1146,10 +1162,12 @@ def process_file(path, adopt=False):
         rows = read_rows(); original = find_original(rows, file_hash)
         if original: store_duplicate(path, file_hash, rows, original); return
     now = current_time()
+    PIPELINE_STATE["step"] = "OCR läuft" if OCR_AUTO and path.suffix.lower() in IMAGE_FORMATS | {".pdf"} else "Text wird gelesen"
     text, source, pdf_metadata, pdf_date, ocr_part = document_content_ex(path, ocr=OCR_AUTO)
     metadata_text = " ".join(pdf_metadata[key] for key in ("pdf_title", "pdf_author", "pdf_subject", "pdf_keywords") if pdf_metadata.get(key))
     analysis_text = f"{metadata_text} {text}".strip()
     heuristics = heuristic_extract(analysis_text, path.name)
+    PIPELINE_STATE["step"] = "wird klassifiziert"
     with claude_usage.document(file_hash[:16], path.name):
         ai, llm_status = automatic_claude_extract(analysis_text, path, ocr_clipped=path.suffix.lower() == ".pdf" and source == "ocr", now=now)
     final_date = parse_any_date(ai.get("date")) or parse_text_date(analysis_text) or pdf_date or datetime.fromtimestamp(path.stat().st_mtime).date()
@@ -1276,14 +1294,14 @@ def adopt_unindexed_archive_files():
         try: key = (str(path), path.stat().st_size, path.stat().st_mtime_ns)
         except OSError: continue
         if key in ADOPT_FAILED: continue
-        PIPELINE_STATE["processing"] = path.name
+        PIPELINE_STATE.update(processing=path.name, processing_path=str(path), step="")
         try:
             process_file(path, adopt=True); PIPELINE_STATE["processed"] += 1
         except Exception as exc:
             ADOPT_FAILED.add(key); PIPELINE_STATE["last_error"] = f"{path.name}: {exc}"
             log.exception("Could not index archive file %s", path)
         finally:
-            PIPELINE_STATE["processing"] = ""
+            PIPELINE_STATE.update(processing="", processing_path="", step="")
 
 def relink_missing_duplicates(rows):
     """Point duplicate rows whose file was renamed or moved inside DUPLICATE_DIR at the file with the same hash."""
@@ -1438,7 +1456,7 @@ def scan_incoming_locked(scan_run):
             break
         if not path.is_file() or not is_stable(path):
             continue
-        PIPELINE_STATE["processing"] = path.name
+        PIPELINE_STATE.update(processing=path.name, processing_path=str(path), step="")
         try:
             process_file(path)
             PIPELINE_STATE["processed"] += 1
@@ -1447,7 +1465,7 @@ def scan_incoming_locked(scan_run):
             log.exception("Could not process %s", path)
             move_to_side_dir(path, ERROR_DIR)
         finally:
-            PIPELINE_STATE["processing"] = ""
+            PIPELINE_STATE.update(processing="", processing_path="", step="")
     if not PIPELINE_STATE["paused"]: adopt_unindexed_archive_files(); remove_empty_implausible_year_folders()
     if not PIPELINE_STATE["paused"]: process_llm_queue(run_id=scan_run.run_id)
     PIPELINE_STATE["last_scan"] = datetime.now().isoformat(timespec="seconds")
@@ -2130,7 +2148,7 @@ def live_status_fields():
 def api_status():
     """Report local service configuration without making Ollama a dependency."""
     now = time.monotonic()
-    if STATUS_CACHE["payload"] and now - STATUS_CACHE["checked_at"] < 15 and RESCAN_STATE["state"] not in {"queued", "running"} and RECLASSIFY_STATE["state"] != "running":
+    if STATUS_CACHE["payload"] and now - STATUS_CACHE["checked_at"] < 15 and RESCAN_STATE["state"] not in {"queued", "running"} and not reclassify_running():
         return jsonify({**STATUS_CACHE["payload"], **live_status_fields()})
 
     available, error = [], ""
@@ -2152,20 +2170,37 @@ def api_status():
         ocr_languages = []
     waiting = []
     listed, unsupported = incoming_files(pack=False)
+    current_name, current_path = PIPELINE_STATE["processing"], PIPELINE_STATE.get("processing_path", "")
     for path in sorted(listed, key=safe_mtime):
         try: size = path.stat().st_size
         except OSError: continue  # Moved by the pipeline while listing.
-        waiting.append({"name": path.name, "path": str(path), "size": size, "state": "processing" if path.name == PIPELINE_STATE["processing"] else "waiting"})
-    # Backlog for the footer: inbox, then the unfinished part of the re-scan and re-classify runs, one row per document with its phase and full path.
-    backlog = [{"name": item["name"], "path": item["path"], "state": "wird verarbeitet" if item["state"] == "processing" else "wartet"} for item in waiting]
+        waiting.append({"name": path.name, "path": str(path), "size": size, "state": "processing" if path.name == current_name else "waiting"})
+    # Backlog for the footer ("Processing"): the file being processed first with its current step, then the rest of the inbox,
+    # the re-scan queue, the re-classify run and the archive documents waiting for classification. One row per document, full path.
+    backlog, seen = [], set()
+    if current_name:
+        # The pipeline may already have moved the file out of the inbox, so the current file is listed from the state, not the folder.
+        backlog.append({"name": current_name, "path": current_path or current_name, "state": PIPELINE_STATE.get("step") or "wird verarbeitet"}); seen.add(current_path or current_name)
+    for item in waiting:
+        if item["state"] == "processing": continue
+        backlog.append({"name": item["name"], "path": item["path"], "state": "wartet"}); seen.add(item["path"])
     scan_queue, scan_paths = RESCAN_STATE.get("queue", []), RESCAN_STATE.get("queue_paths", [])
     if RESCAN_STATE["state"] in {"queued", "running"}:
         for i in range(RESCAN_STATE["current"], len(scan_queue)):
-            backlog.append({"name": scan_queue[i], "path": scan_paths[i] if i < len(scan_paths) else scan_queue[i], "state": "Re-scan läuft" if i == RESCAN_STATE["current"] and RESCAN_STATE["processing"] else "wartet"})
+            path = scan_paths[i] if i < len(scan_paths) else scan_queue[i]
+            if path in seen: continue
+            backlog.append({"name": scan_queue[i], "path": path, "state": "Re-scan läuft" if i == RESCAN_STATE["current"] and RESCAN_STATE["processing"] else "wartet"}); seen.add(path)
     run_queue, run_paths = RECLASSIFY_STATE.get("queue", []), RECLASSIFY_STATE.get("queue_paths", [])
-    if RECLASSIFY_STATE["state"] == "running":
+    if reclassify_running():
         for i in range(RECLASSIFY_STATE["current"], len(run_queue)):
-            backlog.append({"name": run_queue[i], "path": run_paths[i] if i < len(run_paths) and run_paths[i] else run_queue[i], "state": (RECLASSIFY_STATE.get("phase") or "wird verarbeitet") if i == RECLASSIFY_STATE["current"] else "wartet"})
+            path = run_paths[i] if i < len(run_paths) and run_paths[i] else run_queue[i]
+            if path in seen: continue
+            backlog.append({"name": run_queue[i], "path": path, "state": (RECLASSIFY_STATE.get("phase") or "wird verarbeitet") if i == RECLASSIFY_STATE["current"] else "wartet"}); seen.add(path)
+    for row in read_rows():
+        if row.get("llm_status") != LLM_PENDING or row.get("location") != "archive" or row.get("is_duplicate"): continue
+        path = str(file_path_for_row(row))
+        if path in seen: continue
+        backlog.append({"name": Path(row.get("stored_path", "")).name, "path": path, "state": "wartet auf Klassifikation"}); seen.add(path)
     payload = {
         **live_status_fields(),
         "ollama_connected": connected,
@@ -2177,7 +2212,7 @@ def api_status():
         "ocr_language": OCR_LANG,
         "ocr_available": all(language in ocr_languages for language in OCR_LANGS),
         "pipeline": {"waiting": waiting, "waiting_count": len(waiting), "backlog": backlog, "schedule": read_settings()["schedule"], **PIPELINE_STATE, "unsupported": unsupported, "unsupported_count": len(unsupported)},
-        "reclassify": RECLASSIFY_STATE,
+        "reclassify": reclassify_snapshot(),
         "rescan": RESCAN_STATE,
     }
     STATUS_CACHE.update(checked_at=now, payload=payload)
@@ -2376,7 +2411,7 @@ def reclassify_candidates_route():
     rows = reclassify_candidates(read_rows(), read_settings(), **reclassify_filters(request.args))
     return jsonify({"total": len(rows), "ids": [row["id"] for row in rows], "list_limit": RECLASSIFY_LIST_LIMIT,
                     "items": [{"id": row["id"], "name": Path(row.get("stored_path", "")).name, "year": row.get("year", ""), "category": row.get("category", "")} for row in rows[:RECLASSIFY_LIST_LIMIT]],
-                    "estimate": reclassify_estimate_payload(len(rows)), "running": RECLASSIFY_STATE["state"] == "running"})
+                    "estimate": reclassify_estimate_payload(len(rows)), "running": reclassify_running()})
 
 @app.post("/api/reclassify/estimate")
 def reclassify_estimate_route():
@@ -2391,13 +2426,17 @@ def reclassify_route():
     if payload.get("confirm") is not True: return jsonify({"started": False, "message": "Confirmation required."}), 400
     if not ids: return jsonify({"started": False, "message": "No matching documents."}), 400
     if payload.get("expected_count") != len(ids): return jsonify({"started": False, "message": f"Selection changed: {len(ids)} documents instead of {payload.get('expected_count')}. Reopen the dialog."}), 409
-    if RECLASSIFY_STATE["state"] == "running": return jsonify({"started": False, "message": "Re-classification already in progress."}), 409
     if CLASSIFY_BACKEND == "claude" and not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
-    rows_by_id = {row["id"]: row for row in read_rows()}
-    RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False, ocr_ran=0,
-                            queue=[Path(rows_by_id[row_id].get("stored_path", "")).name if row_id in rows_by_id else row_id for row_id in ids],
-                            queue_paths=[str(file_path_for_row(rows_by_id[row_id])) if row_id in rows_by_id else "" for row_id in ids])
-    threading.Thread(target=run_reclassify, args=(ids,), daemon=True).start()
+    global RECLASSIFY_WORKER
+    with RECLASSIFY_LOCK:
+        if reclassify_running(): return jsonify({"started": False, "message": "Re-classification already in progress."}), 409
+        rows_by_id = {row["id"]: row for row in read_rows()}
+        RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False, ocr_ran=0, phase="", done=[],
+                                queue=[Path(rows_by_id[row_id].get("stored_path", "")).name if row_id in rows_by_id else row_id for row_id in ids],
+                                queue_paths=[str(file_path_for_row(rows_by_id[row_id])) if row_id in rows_by_id else "" for row_id in ids])
+        # start() returns only once the thread is alive, so is_alive() is true for every later request until run_reclassify ends.
+        RECLASSIFY_WORKER = threading.Thread(target=run_reclassify, args=(ids,), daemon=True)
+        RECLASSIFY_WORKER.start()
     return jsonify({"started": True, "count": len(ids), "budget": claude_status()})
 
 @app.post("/api/reclassify/stop")

@@ -57,7 +57,7 @@ For a local installation, start DOGGS with:
 ./run.sh
 ```
 
-Open [http://localhost:8383](http://localhost:8383), drop supported documents into the configured incoming folder, and use the expandable **Pipeline** footer to inspect waiting files or trigger a manual scan.
+Open [http://localhost:8383](http://localhost:8383), drop supported documents into the configured incoming folder, and use the expandable **Pipeline** footer to inspect processing files or trigger a manual scan.
 
 ### Updating
 

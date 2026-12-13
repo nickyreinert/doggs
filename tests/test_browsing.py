@@ -317,13 +317,13 @@ class BrowsingTests(unittest.TestCase):
         for text in ('id="extractionFilter"', 'data-extraction=', 'id="extractionLabel"', "Extraction"):
             self.assertNotIn(text, sidebar)
         self.assertIn('id="stale"', sidebar)  # the Stale classification toggle is the only classification-state control
-        self.assertIn('id="waitingTab"', html[html.index('<footer class="statusbar">'):])
+        self.assertIn('id="processingTab"', html[html.index('<footer class="statusbar">'):])
         js = self.client.get("/static/js/app.js").get_data(as_text=True)
         css = self.client.get("/static/css/app.css").get_data(as_text=True)
         self.assertIn("if (state.stale) p.set('stale', '1');", js)  # sent by browseParams and syncUrl
         for text in ("state.extraction", "extractionFilter", "applyExtractionFilter", "data-extraction"): self.assertNotIn(text, js)
         self.assertNotIn(".extraction-filter", css)
-        self.assertIn("uiText('waitingLabel'", js)  # footer shows the backlog count instead of the selection's new/old counts
+        self.assertIn("uiText('processingLabel'", js)  # footer shows the backlog count instead of the selection's new/old counts
         # The rows carry no extraction mark any more (no trailing "new/old" label); the footer status remains.
         self.assertNotIn("ext-mark", js); self.assertNotIn(".ext-mark", css)
 
@@ -389,7 +389,7 @@ class BrowsingTests(unittest.TestCase):
         for text in ("classifyLabel: ({ label }) => `Classify: ${label}`", "pausePipeline: 'Pause'", "rescanLabelAll: 'Re-scan all'"):
             self.assertIn(text, i18n)
         js = self.client.get("/static/js/app.js").get_data(as_text=True)
-        self.assertNotIn("'Pipeline · '", js); self.assertIn("uiText('waitingLabel'", js)
+        self.assertNotIn("'Pipeline · '", js); self.assertIn("uiText('processingLabel'", js)
 
     def test_footer_has_status_group_then_actions_group(self):
         html = self.client.get("/").get_data(as_text=True)
@@ -397,7 +397,7 @@ class BrowsingTests(unittest.TestCase):
         status, actions = footer.index('class="footer-status"'), footer.index('class="footer-actions"')
         self.assertLess(status, actions)
         status_html, actions_html = footer[status:actions], footer[actions:footer.index('class="pipeline"')]
-        for ident in ("ollamaItem", "classifyStatus", "waitingTab", "unsupportedTab"):
+        for ident in ("ollamaItem", "classifyStatus", "processingTab", "unsupportedTab"):
             self.assertIn(f'id="{ident}"', status_html)
         for ident in ("pausePipeline", "scanNow", "reclassifyButton"):
             self.assertIn(f'id="{ident}"', actions_html); self.assertNotIn(f'id="{ident}"', status_html)

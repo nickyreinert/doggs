@@ -1076,8 +1076,8 @@ async function removeSelectedDocument() {
   if (nextId) syncUrl(true);
 }
 
-// Footer: title bar (search, classifier, waiting and unsupported counts) and the expandable list with its Waiting / Unsupported tabs.
-let pipelineTab = 'waiting', pipelineRows = { waiting: [], unsupported: [], error: '' };
+// Footer: title bar (search, classifier, processing and unsupported counts) and the expandable list with its Processing / Unsupported tabs.
+let pipelineTab = 'processing', pipelineRows = { processing: [], unsupported: [], error: '' };
 
 async function refreshStatus() {
   try {
@@ -1109,18 +1109,18 @@ async function refreshStatus() {
       $('rcStatusText').textContent = uiText('rcProgress', { current: rc.current || 0, total: rc.total || 0, failed: rc.failed?.length || 0 });
       setTip($('rcStatus'), rc.failed?.length ? [...new Set(rc.failed.map(f => f.reason))].join('; ') : 'Re-classify progress');
     }
-    // Waiting = the backlog: inbox, re-scan queue and the unfinished part of the re-classify run, one row per document with its phase and full path.
+    // Processing = the backlog: inbox, re-scan queue and the unfinished part of the re-classify run, one row per document with its phase and full path.
     const rows = p.backlog || [];
     // Unsupported entries come as "path<TAB>reason" (see incoming_files in app.py).
     const unsupported = (p.unsupported || []).map(entry => { const [path, reason = ''] = String(entry).split('\t'); return { name: path.split(/[\\/]/).pop(), path, reason } });
-    $('waitingTab').textContent = uiText('waitingLabel', { n: rows.length });
+    $('processingTab').textContent = uiText('processingLabel', { n: rows.length });
     $('unsupportedTab').textContent = uiText('unsupportedLabel', { n: unsupported.length });
-    pipelineRows = { waiting: rows, unsupported, error: rescan.error || p.last_error || '' };
+    pipelineRows = { processing: rows, unsupported, error: rescan.error || p.last_error || '' };
     renderPipeline();
   } catch {
     // Status unknown: do not guess about Ollama, keep it hidden.
     $('ollamaItem').hidden = true; $('classifyStatus').textContent = uiText('statusUnavailable');
-    $('waitingTab').textContent = 'Waiting: –'; $('unsupportedTab').textContent = 'Unsupported: –';
+    $('processingTab').textContent = 'Processing: –'; $('unsupportedTab').textContent = 'Unsupported: –';
     $('rcStatus').hidden = true;
     return null;
   }
@@ -1526,11 +1526,11 @@ async function removeTagAlias(tag) {
 }
 
 function renderPipeline() {
-  const waiting = pipelineTab === 'waiting';
-  $('tabWaiting').setAttribute('aria-selected', String(waiting));
-  $('tabUnsupported').setAttribute('aria-selected', String(!waiting));
-  // Waiting rows (backlog, including the documents being processed) show the full path as selectable text on a second line, no tooltip.
-  const rows = waiting ? pipelineRows.waiting.map(r => {
+  const processing = pipelineTab === 'processing';
+  $('tabProcessing').setAttribute('aria-selected', String(processing));
+  $('tabUnsupported').setAttribute('aria-selected', String(!processing));
+  // Processing rows (backlog, including the documents being processed) show the full path as selectable text on a second line, no tooltip.
+  const rows = processing ? pipelineRows.processing.map(r => {
     const li = document.createElement('li'), name = document.createElement('span'), path = document.createElement('span');
     li.className = 'pipeline-row pipeline-stacked'; name.className = 'pipeline-name'; path.className = 'pipeline-path';
     name.textContent = r.name + ' · ' + r.state; path.textContent = r.path; li.append(name, path); return li;
@@ -1540,7 +1540,7 @@ function renderPipeline() {
     name.textContent = u.name; path.textContent = u.path; li.append(name, path);
     setTip(li, u.reason ? uiText('unsupportedReason', { reason: u.reason }) : u.path); return li;
   });
-  if (!rows.length) { const li = document.createElement('li'); li.className = 'pipeline-empty'; li.textContent = uiText(waiting ? 'emptyWaiting' : 'emptyUnsupported'); rows.push(li) }
+  if (!rows.length) { const li = document.createElement('li'); li.className = 'pipeline-empty'; li.textContent = uiText(processing ? 'emptyProcessing' : 'emptyUnsupported'); rows.push(li) }
   $('pipelineList').replaceChildren(...rows);
   $('pipelineError').textContent = pipelineRows.error;
 }
