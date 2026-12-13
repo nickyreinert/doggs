@@ -293,7 +293,17 @@ function selectFirstFile() {
   return true;
 }
 
-// Clickable facet list replacing the old multi-select boxes: click toggles a value, "All" clears the facet.
+// Clickable facet list replacing the old multi-select boxes: click picks a value (see pickFilter), "All" clears the facet.
+// Plain click selects only this value in its group (clicking the sole selection clears the group);
+// Shift/Ctrl/Cmd click toggles the value so several values can be selected in the same group.
+function pickFilter(selected, value, event) {
+  if (!value) { selected.clear(); return }
+  if (event.shiftKey || event.ctrlKey || event.metaKey) { selected.has(value) ? selected.delete(value) : selected.add(value); return }
+  const onlyThis = selected.size === 1 && selected.has(value);
+  selected.clear();
+  if (!onlyThis) selected.add(value);
+}
+
 function renderFacet(id, items, selected, allLabel, format = value => value, onDrop = null) {
   const e = $(id), focusedValue = e.contains(document.activeElement) ? document.activeElement.dataset.value : null;
   e.innerHTML = '';
@@ -306,10 +316,8 @@ function renderFacet(id, items, selected, allLabel, format = value => value, onD
     b.innerHTML = '<span class="facet-label"></span>' + (count == null ? '' : '<span class="count"></span>');
     b.querySelector('.facet-label').textContent = label;
     if (count != null) b.querySelector('.count').textContent = count;
-    b.onclick = () => {
-      if (!value) selected.clear();
-      else if (selected.has(value)) selected.delete(value);
-      else selected.add(value);
+    b.onclick = event => {
+      pickFilter(selected, value, event);
       syncUrl(true);
       refresh();
     };
@@ -342,7 +350,7 @@ function renderTags(items) {
     count.textContent = i.count;
     filter.append(count);
     setTip(filter, 'Nach ' + i.value + ' filtern');
-    filter.onclick = () => { state.tags.has(i.value) ? state.tags.delete(i.value) : state.tags.add(i.value); syncUrl(true); refresh() };
+    filter.onclick = event => { pickFilter(state.tags, i.value, event); syncUrl(true); refresh() };
     wrap.append(filter, tagMenuButton(i.value, 'sidebar'));
     e.append(wrap);
   });
