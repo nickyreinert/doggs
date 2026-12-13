@@ -16,7 +16,7 @@ import time
 import zipfile
 from collections import Counter
 from datetime import UTC, date, datetime
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urljoin
@@ -2566,9 +2566,50 @@ header{{position:sticky;top:0;padding:10px 18px;background:color-mix(in srgb,Can
 header a{{color:inherit;font-weight:600}} main{{padding:18px;max-width:900px;margin:auto}}
 img{{display:block;max-width:100%;margin:0 auto 18px;box-shadow:0 1px 6px #0003}}
 pre{{white-space:pre-wrap;word-wrap:break-word;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0}}
-.empty{{opacity:.7;font-style:italic}}</style></head><body>
+.empty{{opacity:.7;font-style:italic}} h2{{font-size:15px;margin:22px 0 8px}} section:first-child h2{{margin-top:0}}
+.note{{font-size:12px;opacity:.7;margin:0 0 6px}} .table-wrap{{overflow:auto;max-height:70vh;border:1px solid color-mix(in srgb,Canvas 80%,CanvasText);border-radius:6px}}
+table{{border-collapse:collapse;font-size:13px}} td{{padding:4px 9px;border-bottom:1px solid color-mix(in srgb,Canvas 88%,CanvasText);white-space:nowrap;vertical-align:top}}
+tr:nth-child(even) td{{background:color-mix(in srgb,Canvas 95%,CanvasText)}}</style></head><body>
 <header>Text preview of <b>{title}</b> &middot; this format cannot be shown by the browser. <a href="{url}" download>Download original</a></header>
 <main>{image}{body}</main></body></html>"""
+
+def render_table_preview(path):
+    """Native HTML tables for .xlsx/.xlsm (first 5 sheets) and .csv/.tsv; at most 300 rows and 40 columns per sheet. None if unreadable."""
+    suffix = path.suffix.lower()
+    if suffix not in {".xlsx", ".xlsm", ".csv", ".tsv"}: return None
+
+    def table(name, rows):
+        kept, total, width = [], 0, 0
+        for row in rows:
+            total += 1; width = max(width, len(row))
+            if len(kept) < 300:
+                cells = "".join(f"<td>{html.escape('' if value is None else str(value))}</td>" for value in list(row)[:40])
+                kept.append(f"<tr>{cells}</tr>")
+        notes = []
+        if total > len(kept): notes.append(f"showing first {len(kept)} of {total} rows")
+        if width > 40: notes.append(f"showing first 40 of {width} columns")
+        note = f'<p class="note">{html.escape("; ".join(notes))}</p>' if notes else ""
+        grid = f'<div class="table-wrap"><table>{"".join(kept)}</table></div>' if kept else '<p class="empty">Empty sheet.</p>'
+        return f"<section><h2>{html.escape(name)}</h2>{note}{grid}</section>"
+
+    try:
+        if suffix in {".xlsx", ".xlsm"}:
+            workbook = load_workbook(path, read_only=True, data_only=True)
+            try: parts = [table(ws.title, ws.iter_rows(values_only=True)) for ws in workbook.worksheets[:5]]
+            finally: workbook.close()
+        else:
+            raw = path.read_bytes()
+            try: text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError: text = raw.decode("cp1252")
+            if suffix == ".tsv": delimiter = "\t"
+            else:
+                try: delimiter = csv.Sniffer().sniff(text[:65536], delimiters=",;\t|").delimiter
+                except csv.Error: delimiter = ","
+            parts = [table(path.name, csv.reader(StringIO(text), delimiter=delimiter))]
+    except Exception:
+        log.warning("Could not render table preview for %s", path)
+        return None
+    return "".join(parts) if parts else None
 
 @app.route("/preview")
 def serve_preview():
@@ -2580,6 +2621,9 @@ def serve_preview():
     if not full_path.is_file(): abort(404)
     suffix, row_id = full_path.suffix.lower(), quote(row.get("id", ""))
     if suffix in BROWSER_VIEWABLE: return redirect(f"/file?id={row_id}")
+    table = render_table_preview(full_path)
+    if table is not None:
+        return PREVIEW_PAGE.format(title=html.escape(full_path.name), url=f"/file?id={row_id}", image="", body=table)
     preview_note = ""
     if suffix in OFFICE_FORMATS:
         state, pdf = OFFICE_PREVIEWS.request(full_path)
