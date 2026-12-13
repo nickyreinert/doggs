@@ -115,7 +115,7 @@ SUPPORTED_FORMATS = {".pdf", *TEXT_FORMATS, *IMAGE_FORMATS}
 BROWSER_VIEWABLE = {".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", ".bmp", ".txt", ".json", ".xml"}
 THUMBNAIL_FORMATS = {".pdf", ".xps", ".oxps", *IMAGE_FORMATS, *IWORK_FORMATS, *OFFICE_FORMATS}
 LLM_SOURCE_LINES = int(os.getenv("LLM_SOURCE_LINES", "80"))
-DEFAULT_CATEGORIES = ["financial-document", "invoice", "incoming", "outgoing", "banking", "tax-office", "insurance", "contract", "personal", "misc"]
+DEFAULT_CATEGORIES = ["finanzdokument", "rechnung", "eingang", "ausgang", "bank", "finanzamt", "versicherung", "vertrag", "persoenlich", "sonstiges"]
 FIELDNAMES = ["id", "file_hash", "original_name", "stored_path", "location", "date", "year", "slug", "classification", "category", "category_source", "rule_name", "rule_reason", "summary", "tokens", "removed_tags", "tags", "ocr_text", "is_duplicate", "duplicate_of", "pdf_title", "pdf_author", "pdf_subject", "pdf_keywords", "pdf_creator", "pdf_producer", "source", "created_at", "display_title", "title_source", "llm_status", "extraction_method", "extracted_at", "classification_version"]
 STOP_TAGS = {"the", "and", "for", "doc", "document", "pdf", "misc", "unknown", "fpdf", "pdflib", "printer", "linux", "php", "kunde", "page", "pages", "creator", "producer"}
 PROMPT_STOP_WORDS = STOP_TAGS | {"a", "an", "are", "as", "at", "be", "by", "from", "in", "is", "it", "of", "on", "or", "that", "this", "to", "with", "der", "die", "das", "den", "dem", "des", "ein", "eine", "einer", "einem", "einen", "und", "oder", "ist", "im", "in", "am", "an", "auf", "von", "für", "mit", "zu", "bei", "als", "auch", "nicht", "wie", "dass"}
@@ -686,9 +686,9 @@ def resolved_category(extracted, classification, categories):
     """Keep a valid LLM category, otherwise map reliable local classifications."""
     candidate = slugify(extracted.get("category"))
     if candidate in categories: return candidate
-    fallback_by_classification = {"invoice": "invoice", "receipt": "financial-document", "bank": "banking", "insurance": "insurance", "contract": "contract", "tax": "tax-office", "official": "tax-office", "salary": "financial-document", "utility": "outgoing", "medical": "personal"}
-    fallback = fallback_by_classification.get(classification, "misc")
-    return fallback if fallback in categories else "misc"
+    fallback_by_classification = {"invoice": "rechnung", "receipt": "finanzdokument", "bank": "bank", "insurance": "versicherung", "contract": "vertrag", "tax": "finanzamt", "official": "finanzamt", "salary": "finanzdokument", "utility": "ausgang", "medical": "persoenlich"}
+    fallback = fallback_by_classification.get(classification, "sonstiges")
+    return fallback if fallback in categories else "sonstiges"
 
 UNCLASSIFIED = "unclassified"  # flagged state shown in the UI; the Claude model gave no category from the list
 
@@ -799,8 +799,10 @@ def extraction_is_current(row):
     return bool(row.get("extraction_method")) and row["extraction_method"] == current_extraction_method()
 
 def replace_extracted_result_and_filename(row, heuristic, extracted, text, filename, keep_existing=False, method=None):
+    automatic = title_is_automatic(row)  # judged on the previous date and slug
     replace_extracted_result(row, heuristic, extracted, text, filename, keep_existing)
     mark_extraction(row, method or (current_extraction_method() if extracted else "heuristic"))
+    if extracted.get("controlled") and automatic: set_automatic_title(row)
     update_generated_filename(row)
     return row
 
@@ -1039,8 +1041,6 @@ def reclassify_one(row_id, extractor=None, allow_ocr=False, notes=None, automati
     heuristic = heuristic_extract(analysis, filename)
     def apply(item):
         replace_extracted_result_and_filename(item, heuristic, extracted, analysis, filename)
-        document_date = parse_any_date(item.get("date"))
-        if document_date and title_is_automatic(item): item["display_title"], item["title_source"] = document_date.isoformat(), "auto"
         item["llm_status"] = ""
     if not mutate_row(row_id, apply): return "not in index"
     return ""
@@ -1182,6 +1182,7 @@ def process_file(path, adopt=False):
             destination = unique_path(ARCHIVE_DIR / str(final_date.year) / generated_name)
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination != path: shutil.move(str(path), destination)
+        if ai.get("controlled"): set_automatic_title(row)
         rows.append({**row, "stored_path": destination.relative_to(ARCHIVE_DIR).as_posix()})
         write_rows(rows)
     log.info("%s %s", "Indexed unindexed archive file" if adopt else "Archived", destination)
@@ -1553,13 +1554,25 @@ def duplicate_counts_by_original(rows):
     sizes = Counter(duplicate_group_id(row) for row in rows)
     return {group_id: size - 1 for group_id, size in sizes.items() if size > 1}
 
-AUTOMATIC_TITLE_DATE = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
+AUTOMATIC_TITLE_DATE = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")  # titles of the former date-only automatic form
+
+def automatic_title(row):
+    """`<Beschreibung> <Datum>`: the classification's description (the filename term, hyphens as spaces) and the date. "" when either is missing."""
+    description = str(row.get("slug") or "").replace("-", " ").strip()
+    document_date = parse_any_date(row.get("date"))
+    if not description or not document_date: return ""
+    return f"{description[:1].upper()}{description[1:]} {document_date.isoformat()}"
+
+def set_automatic_title(row):
+    title = automatic_title(row)
+    if title: row["display_title"], row["title_source"] = title, "auto"
+    return row
 
 def title_is_automatic(row):
-    """True when the display title may follow the classification: source "auto", or no source yet and an empty or date-only title."""
+    """True when the display title may follow the classification: source "auto", or no source yet and an empty, date-only or previous automatic title."""
     if row.get("title_source"): return row["title_source"] == "auto"
     title = str(row.get("display_title") or "").strip()
-    return not title or bool(AUTOMATIC_TITLE_DATE.fullmatch(title))
+    return not title or bool(AUTOMATIC_TITLE_DATE.fullmatch(title)) or title == automatic_title(row)
 
 def document_title(row):
     """A user-owned title, with a readable fallback for documents not yet named."""

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-ANSWER = {"date": "2024-03-05", "filename": "muster-rechnung", "category": "invoice", "tags": ["rechnung", "deutsch", "kita"],
+ANSWER = {"date": "2024-03-05", "filename": "muster-rechnung", "category": "rechnung", "tags": ["rechnung", "deutsch", "kita"],
           "summary": "Rechnung der Muster GmbH über 120 Euro."}
 OCR = "Rechnung der Muster GmbH Nr. 12 vom 05.03.2024 Betrag 120,00 Euro zahlbar bis 19.03.2024 " * 3
 
@@ -43,7 +43,7 @@ class PromptAndRenameTests(unittest.TestCase):
         name = name or f"2025-01-01_{row_id}.pdf"
         (self.archive / "2025").mkdir(exist_ok=True); (self.archive / "2025" / name).write_bytes(b"%PDF-1.4 fixture")
         row = dict.fromkeys(self.doggs.FIELDNAMES, "")
-        row.update(id=row_id, stored_path=f"2025/{name}", location="archive", year="2025", date="2025-01-01", category="misc",
+        row.update(id=row_id, stored_path=f"2025/{name}", location="archive", year="2025", date="2025-01-01", category="sonstiges",
                    category_source="fast", tokens="old-tag", summary="old summary", slug="old", ocr_text=OCR)
         return row
 
@@ -51,7 +51,7 @@ class PromptAndRenameTests(unittest.TestCase):
 
     def extractor_for(self, **answer):
         """A fake backend result in the shape claude_extract returns (a classification with its own date)."""
-        result = {"controlled": True, "tags": ["rechnung", "deutsch"], "slug": "muster-rechnung", "summary": "Rechnung.", "category": "invoice"}
+        result = {"controlled": True, "tags": ["rechnung", "deutsch"], "slug": "muster-rechnung", "summary": "Rechnung.", "category": "rechnung"}
         result.update(answer)
         return lambda text, path=None: dict(result)
 

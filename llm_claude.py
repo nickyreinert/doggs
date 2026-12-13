@@ -213,7 +213,7 @@ DEFAULT_METADATA_PROMPT = """Du sortierst gescannte Papierdokumente (meist auf D
 
 Felder:
 - "date": das eigene Datum des Dokuments als JJJJ-MM-TT, oder null, wenn es nicht eindeutig angegeben ist.
-- "filename": 3 bis 6 Kleinbuchstaben, durch Bindestriche verbunden, nur ASCII (ä, ö, ü als ae, oe, ue), ohne Dateiendung und ohne Datum. Nenne Absender und Thema, z. B. "allianz-hausratversicherung-beitragsanpassung".
+- "filename": die Beschreibung des Dokuments, 1 bis 4 Kleinbuchstaben, durch Bindestriche verbunden, nur ASCII (ä, ö, ü als ae, oe, ue), ohne Dateiendung und ohne Datum. Zuerst der Dokumenttyp, danach Absender oder Thema, z. B. "kontoauszug", "rechnung-stadtwerke" oder "allianz-hausratversicherung".
 - "category": genau ein Schlüssel aus der Liste "Kategorien" unten, immer die beste Passung. Es gibt keine Sammelkategorie und keinen anderen Wert.
 - "tags": {min_tags} bis {max_tags} Tags, ausschließlich aus der Liste "Tags" unten, wichtigste zuerst. Übernimm die Tags genau so, wie sie in der Liste stehen.
 - "summary": ein bis zwei Sätze auf Deutsch, höchstens {summary_max} Zeichen, für die spätere Volltextsuche optimiert (Absender, Thema, wichtige Fakten, Beträge, Fristen).

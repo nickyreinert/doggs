@@ -38,14 +38,14 @@ class ReclassifyTests(unittest.TestCase):
         name = name or f"{year}-01-01_{row_id}.pdf"
         (self.archive / year).mkdir(exist_ok=True); (self.archive / year / name).write_bytes(b"%PDF-1.4 fixture")
         row = dict.fromkeys(self.doggs.FIELDNAMES, "")
-        row.update(id=row_id, stored_path=f"{year}/{name}", location="archive", year=year, date=f"{year}-01-01", category="misc",
+        row.update(id=row_id, stored_path=f"{year}/{name}", location="archive", year=year, date=f"{year}-01-01", category="sonstiges",
                    category_source="fast", tokens="old-tag", summary="old summary", slug="old", ocr_text="Rechnung der Muster GmbH Nr. 12 " * 3)
         row.update(values); return row
 
     def seed(self, *rows): self.doggs.write_rows(list(rows))
 
     def good(self, **over):
-        return {"controlled": True, "tags": ["invoice", "deutsch", "utilities"], "slug": "muster-rechnung", "summary": "Rechnung der Muster GmbH.", "category": "invoice", **over}
+        return {"controlled": True, "tags": ["invoice", "deutsch", "utilities"], "slug": "muster-rechnung", "summary": "Rechnung der Muster GmbH.", "category": "rechnung", **over}
 
     # --- filters and selection -------------------------------------------------------------
     # --- re-scan scope (no OCR, no CLI: the worker thread is replaced) ------------------------
@@ -96,10 +96,10 @@ class ReclassifyTests(unittest.TestCase):
         self.assertEqual([], ids(years=["1999"]))
 
     def test_category_and_text_filters_combine_with_year(self):
-        self.seed(self.row("a", "2025", category="invoice"), self.row("b", "2025", category="banking", summary="Kontoauszug"), self.row("c", "2026", category="invoice"))
+        self.seed(self.row("a", "2025", category="rechnung"), self.row("b", "2025", category="bank", summary="Kontoauszug"), self.row("c", "2026", category="rechnung"))
         settings = self.doggs.read_settings(); rows = self.doggs.read_rows()
         ids = lambda **kw: [r["id"] for r in self.doggs.reclassify_candidates(rows, settings, **kw)]
-        self.assertEqual(["a"], ids(years=["2025"], categories=["invoice"]))
+        self.assertEqual(["a"], ids(years=["2025"], categories=["rechnung"]))
         self.assertEqual(["b"], ids(query="kontoauszug"))
 
     def test_resolve_ids_drops_unknown_duplicates_and_repeats(self):
@@ -141,7 +141,7 @@ class ReclassifyTests(unittest.TestCase):
         self.seed(self.row("a", tokens="old-tag", tags="mine"))
         self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path: self.good()))
         row = self.doggs.read_rows()[0]
-        self.assertEqual(("invoice", "llm"), (row["category"], row["category_source"]))
+        self.assertEqual(("rechnung", "llm"), (row["category"], row["category_source"]))
         self.assertEqual("invoice deutsch utilities", row["tokens"]); self.assertEqual("mine", row["tags"])
         self.assertTrue(row["stored_path"].endswith("muster-rechnung.pdf"))
         self.assertTrue((self.archive / row["stored_path"]).is_file())
@@ -165,7 +165,7 @@ class ReclassifyTests(unittest.TestCase):
         self.assertEqual(("complete", 3, 1), (state["state"], state["current"], state["ok"]))
         self.assertEqual({"b", "c"}, {f["id"] for f in state["failed"]})
         by_id = {r["id"]: r for r in self.doggs.read_rows()}
-        self.assertEqual("invoice", by_id["a"]["category"]); self.assertEqual("misc", by_id["b"]["category"]); self.assertEqual("misc", by_id["c"]["category"])
+        self.assertEqual("rechnung", by_id["a"]["category"]); self.assertEqual("sonstiges", by_id["b"]["category"]); self.assertEqual("sonstiges", by_id["c"]["category"])
 
     def test_stop_request_cancels(self):
         self.seed(self.row("a"))
@@ -202,7 +202,7 @@ class ReclassifyTests(unittest.TestCase):
     def test_classified_date_replaces_old_prefix_and_year_folder(self):
         self.seed(self.row("a", year="2024", name="2024-11-27_rechnung-frankfurt.pdf", date="2024-11-27"))
         fake = {"controlled": True, "tags": ["invoice", "deutsch"], "slug": "vml-gehaltsabrechnung", "summary": "Gehaltsabrechnung.",
-                "category": "invoice", "date": "2025-01-28"}
+                "category": "rechnung", "date": "2025-01-28"}
         self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path=None: dict(fake)))
         row = self.doggs.read_rows()[0]
         self.assertEqual(("2025-01-28", "2025"), (row["date"], row["year"]))
@@ -213,18 +213,26 @@ class ReclassifyTests(unittest.TestCase):
     def test_reclassify_updates_automatic_display_title_to_new_date(self):
         self.seed(self.row("a", year="2024", name="2024-11-27_rechnung-frankfurt.pdf", date="2024-11-27", display_title="2024-11"))
         fake = {"controlled": True, "tags": ["invoice", "deutsch"], "slug": "vml-gehaltsabrechnung", "summary": "Gehaltsabrechnung.",
-                "category": "invoice", "date": "2025-01-28"}
+                "category": "rechnung", "date": "2025-01-28"}
         self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path=None: dict(fake)))
         row = self.doggs.read_rows()[0]
         self.assertEqual("2025/2025-01-28_vml-gehaltsabrechnung.pdf", row["stored_path"])
-        self.assertEqual("2025-01-28", row["display_title"])
+        self.assertEqual("Vml gehaltsabrechnung 2025-01-28", row["display_title"])
         self.assertEqual("auto", row["title_source"])
+
+    def test_automatic_title_and_filename_use_description_and_date(self):
+        self.seed(self.row("a", year="2024", name="2024-11-27_rechnung-frankfurt.pdf", date="2024-11-27"))
+        fake = {"controlled": True, "tags": ["kontoauszug"], "slug": "kontoauszug", "summary": "Kontoauszug.", "category": "bank", "date": "2009-03-30"}
+        self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path=None: dict(fake)))
+        row = self.doggs.read_rows()[0]
+        self.assertEqual("2009/2009-03-30_kontoauszug.pdf", row["stored_path"])
+        self.assertEqual(("Kontoauszug 2009-03-30", "auto", "bank"), (row["display_title"], row["title_source"], row["category"]))
 
     def test_reclassify_keeps_manual_display_title(self):
         self.seed(self.row("a", year="2024", name="2024-11-27_rechnung-frankfurt.pdf", date="2024-11-27"))
         self.assertEqual(200, self.client.post("/api/file/a", json={"display_title": "Meine Gehaltsabrechnung"}).status_code)
         fake = {"controlled": True, "tags": ["invoice", "deutsch"], "slug": "vml-gehaltsabrechnung", "summary": "Gehaltsabrechnung.",
-                "category": "invoice", "date": "2025-01-28"}
+                "category": "rechnung", "date": "2025-01-28"}
         self.assertEqual("", self.doggs.reclassify_one("a", lambda text, path=None: dict(fake)))
         row = self.doggs.read_rows()[0]
         self.assertEqual("2025-01-28_vml-gehaltsabrechnung.pdf", Path(row["stored_path"]).name)

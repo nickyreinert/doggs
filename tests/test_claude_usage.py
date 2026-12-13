@@ -24,7 +24,7 @@ BERLIN = cb.TIMEZONE
 NIGHT, DAY = datetime(2026, 12, 12, 3, 0, tzinfo=BERLIN), datetime(2026, 12, 12, 14, 0, tzinfo=BERLIN)
 ENV = {"CLAUDE_PRICE_IN_PER_MTOK": "1.0", "CLAUDE_PRICE_OUT_PER_MTOK": "5.0", "CLAUDE_USD_TO_EUR": "0.5"}
 USAGE = {"input_tokens": 1000, "output_tokens": 200, "cache_tokens": 500}
-ANSWER = json.dumps({"date": "2024-03-05", "filename": "allianz-hausrat-beitrag", "category": "insurance", "tags": ["versicherung", "deutsch", "hausrat"], "summary": "Allianz Beitragsanpassung."})
+ANSWER = json.dumps({"date": "2024-03-05", "filename": "allianz-hausrat-beitrag", "category": "versicherung", "tags": ["versicherung", "deutsch", "hausrat"], "summary": "Allianz Beitragsanpassung."})
 LONG_TEXT = "Allianz Hausratversicherung Beitragsanpassung zum Jahreswechsel Versicherungsnummer 12345 " * 3
 
 

@@ -18,7 +18,7 @@ import claude_budget as cb
 
 BERLIN = cb.TIMEZONE
 NIGHT, DAY = datetime(2026, 12, 12, 3, 0, tzinfo=BERLIN), datetime(2026, 12, 12, 14, 0, tzinfo=BERLIN)
-ANSWER = json.dumps({"date": "2024-03-05", "filename": "allianz-hausrat-beitrag", "category": "insurance", "tags": ["versicherung", "deutsch", "hausrat"], "summary": "Allianz Beitragsanpassung."})
+ANSWER = json.dumps({"date": "2024-03-05", "filename": "allianz-hausrat-beitrag", "category": "versicherung", "tags": ["versicherung", "deutsch", "hausrat"], "summary": "Allianz Beitragsanpassung."})
 LONG_TEXT = "Allianz Hausratversicherung Beitragsanpassung zum Jahreswechsel Versicherungsnummer 12345 " * 3
 
 
@@ -119,7 +119,7 @@ class PipelineTests(unittest.TestCase):
         self.doggs.process_file(self.text_pdf())  # requests.post would raise AssertionError
         self.assertEqual(["claude-haiku-4-5"], self.calls)
         row = self.rows()[0]
-        self.assertEqual(("insurance", "llm", ""), (row["category"], row["category_source"], row["llm_status"]))
+        self.assertEqual(("versicherung", "llm", ""), (row["category"], row["category_source"], row["llm_status"]))
         self.assertIn("allianz-hausrat-beitrag", row["stored_path"])
 
     def test_model_is_configurable(self):
@@ -141,7 +141,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(0, self.doggs.process_llm_queue(DAY)); self.assertEqual([], self.calls)
         self.assertEqual(1, self.doggs.process_llm_queue(NIGHT))
         row = self.rows()[0]
-        self.assertEqual(("", "llm", "insurance"), (row["llm_status"], row["category_source"], row["category"]))
+        self.assertEqual(("", "llm", "versicherung"), (row["llm_status"], row["category_source"], row["category"]))
         self.assertEqual(0, self.doggs.process_llm_queue(NIGHT))  # nothing left; no second call
         self.assertEqual(1, len(self.calls))
 

@@ -88,11 +88,11 @@ class TopInput(unittest.TestCase):
         from docx import Document
         doc = Document(); doc.add_paragraph("Allianz Hausrat Beitragsanpassung " * 4); path = self.dir / "x.docx"; doc.save(path)
         seen = {}
-        def runner(prompt, cfg): seen["prompt"] = prompt; return '{"filename":"allianz-hausrat","category":"insurance","tags":["insurance","deutsch","household-insurance"],"summary":"Allianz."}'
+        def runner(prompt, cfg): seen["prompt"] = prompt; return '{"filename":"allianz-hausrat","category":"versicherung","tags":["insurance","deutsch","household-insurance"],"summary":"Allianz."}'
         import unittest.mock as mock
         with mock.patch.object(app.llm_claude, "run_cli", runner), mock.patch.object(app, "CLAUDE_BUDGET_PATH", self.dir / "budget.json"), mock.patch.object(app, "CLAUDE_USAGE_PATH", self.dir / "usage.jsonl"):
             out = app.claude_extract("fallback text that must not be used " * 3, path)
-        self.assertEqual("insurance", out["category"]); self.assertIn("Allianz Hausrat", seen["prompt"]); self.assertNotIn("must not be used", seen["prompt"])
+        self.assertEqual("versicherung", out["category"]); self.assertIn("Allianz Hausrat", seen["prompt"]); self.assertNotIn("must not be used", seen["prompt"])
 
 
 if __name__ == "__main__":

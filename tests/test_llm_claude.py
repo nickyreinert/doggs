@@ -11,7 +11,7 @@ import llm_claude as lc
 
 VOCAB = lc.load_vocabulary()
 CFG = {"bin": "claude", "model": "haiku", "timeout": 5, "budget": 6000, "top_fraction": 0.5, "vocab_path": lc.DEFAULT_VOCAB_PATH}
-GOOD = {"date": "2024-03-05", "filename": "Allianz Hausrat/Beitragsanpassung.pdf", "category": "insurance",
+GOOD = {"date": "2024-03-05", "filename": "Allianz Hausrat/Beitragsanpassung.pdf", "category": "versicherung",
         "tags": ["Versicherung", " kfz-versicherung ", "rechnung", "steuer", "steuererklaerung", "mietvertrag", "vertrag", "medizin"],
         "summary": "Allianz teilt eine Beitragsanpassung mit."}
 
@@ -49,7 +49,7 @@ class Parsing(unittest.TestCase):
     def test_normalise_result_schema(self):
         r = lc.normalise_result(GOOD, VOCAB)
         self.assertEqual("2024-03-05_allianz-hausrat-beitragsanpassung", r["filename"])
-        self.assertEqual("insurance", r["category"])
+        self.assertEqual("versicherung", r["category"])
         self.assertLessEqual(len(r["summary"]), 300)
 
     def test_invalid_category_is_blank(self):
@@ -57,7 +57,7 @@ class Parsing(unittest.TestCase):
         self.assertEqual("", lc.normalise_result({**GOOD, "category": "sonstiges", "tags": ["deutsch", "bericht"]}, VOCAB)["category"])
 
     def test_nearest_category_only_from_the_listed_ids(self):
-        self.assertEqual("", lc.normalise_result({**GOOD, "category": "stuff", "tags": ["deutsch", "rechnung"]}, VOCAB)["category"])
+        self.assertEqual("", lc.normalise_result({**GOOD, "category": "stuff", "tags": ["deutsch", "bericht"]}, VOCAB)["category"])
         self.assertEqual("", lc.nearest_category("Krankenkasse", [], VOCAB))
         self.assertEqual("health-insurance", lc.nearest_category("health-insurance", [], VOCAB))
         self.assertEqual("", lc.nearest_category("", [], VOCAB))
@@ -176,7 +176,7 @@ class Classify(unittest.TestCase):
 
     def test_success(self):
         out = self.run_with(json.dumps({"result": json.dumps(GOOD), "is_error": False}))
-        self.assertEqual(["insurance"], [out["category"]]); self.assertLessEqual(len(out["tags"]), 6)
+        self.assertEqual(["versicherung"], [out["category"]]); self.assertLessEqual(len(out["tags"]), 6)
         self.assertIn("versicherung", out["tags"])
 
     def test_prompt_goes_to_stdin_with_haiku(self):
@@ -234,7 +234,7 @@ class AppFallback(unittest.TestCase):
         with fake_cli(json.dumps({"result": json.dumps({**GOOD, "tags": GOOD["tags"] + ["firma-xyz"]})})), \
              mock.patch.dict("os.environ", {"TAG_PROPOSALS_PATH": str(Path(self.tmp.name) / "p.json")}):
             out = self.app.claude_extract("Allianz Hausrat Beitragsanpassung " * 5)
-        self.assertTrue(out["controlled"]); self.assertEqual("insurance", out["category"]); self.assertEqual("2024-03-05", out["date"])
+        self.assertTrue(out["controlled"]); self.assertEqual("versicherung", out["category"]); self.assertEqual("2024-03-05", out["date"])
         self.assertEqual(out["tags"], self.app.combined_tags({"tags": ["noise"]}, out, ""))
         self.assertIn("firma-xyz", json.loads((Path(self.tmp.name) / "p.json").read_text()))
 

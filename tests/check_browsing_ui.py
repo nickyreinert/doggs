@@ -54,9 +54,9 @@ try:
         page.keyboard.press('ArrowDown')
         assert page.evaluate('document.activeElement.dataset.value') == '2025'
         print('PASS: filter shortcut and arrow navigation')
-        page.locator('#categories .facet-item[data-value="invoice"]').click()
+        page.locator('#categories .facet-item[data-value="rechnung"]').click()
         page.wait_for_function('!refreshBusy && browse.pagination.total === 125 && files.length === 60')
-        assert page.evaluate('files.every(f => f.category === "invoice")')
+        assert page.evaluate('files.every(f => f.category === "rechnung")')
         print('PASS: filters reset paging and retain global result counts')
         page.evaluate('async () => { await refresh({background:true}); }')
         page.evaluate('window.heldCard = document.querySelector("#files .file"); window.heldFacet = document.querySelector("#years .facet-item");')
@@ -74,7 +74,7 @@ try:
         print('PASS: final page stops at 125 unique documents with no extra requests')
         page.locator('#files .file').first.click()
         first = page.locator('#files .file').first
-        assert first.locator('.card-category').inner_text() == 'invoice'
+        assert first.locator('.card-category').inner_text() == 'rechnung'
         original_name = page.locator('#filenameInput').input_value()
         page.locator('#titleInput').fill('Household electricity — February 2025')
         page.locator('#saveDetails').click()

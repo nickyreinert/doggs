@@ -13,10 +13,10 @@ import mcp_index
 
 FIELDS = ["id", "original_name", "stored_path", "location", "date", "year", "category", "summary", "tokens", "removed_tags", "tags", "is_duplicate"]
 ROWS = [
-    dict(id="a", stored_path="2025/2025-03-01_allianz-hausrat.pdf", location="archive", date="2025-03-01", year="2025", category="insurance", summary="Beitragsanpassung der Hausratversicherung", tokens="insurance household-insurance", tags="wichtig"),
+    dict(id="a", stored_path="2025/2025-03-01_allianz-hausrat.pdf", location="archive", date="2025-03-01", year="2025", category="versicherung", summary="Beitragsanpassung der Hausratversicherung", tokens="insurance household-insurance", tags="wichtig"),
     dict(id="b", stored_path="2026/2026-01-05_stadtwerke.pdf", location="archive", date="2026-01-05", year="2026", category="utility-statement", summary="Jahresabrechnung Strom Müller", tokens="utilities deutsch", removed_tags="deutsch"),
-    dict(id="c", stored_path="2024/2024-02-02_kopie.pdf", location="archive", date="2024-02-02", year="2024", category="invoice", summary="Rechnung", tokens="invoice", is_duplicate="1"),
-    dict(id="d", stored_path="2025/dup.pdf", location="duplicates", date="2025-01-01", year="2025", category="invoice", summary="Rechnung"),
+    dict(id="c", stored_path="2024/2024-02-02_kopie.pdf", location="archive", date="2024-02-02", year="2024", category="rechnung", summary="Rechnung", tokens="invoice", is_duplicate="1"),
+    dict(id="d", stored_path="2025/dup.pdf", location="duplicates", date="2025-01-01", year="2025", category="rechnung", summary="Rechnung"),
 ]
 
 
@@ -44,7 +44,7 @@ class IndexSearch(unittest.TestCase):
     def test_filters(self):
         ids = lambda **kw: [d["id"] for d in ix.search(self.rows, **kw)["documents"]]
         self.assertEqual(["b"], ids(years=["2026"])); self.assertEqual(["b", "a"], ids(years="2025,2026".split(",")))
-        self.assertEqual(["a"], ids(category="insurance")); self.assertEqual(["a"], ids(tag="wichtig")); self.assertEqual([], ids(tag="deutsch"))  # removed tag
+        self.assertEqual(["a"], ids(category="versicherung")); self.assertEqual(["a"], ids(tag="wichtig")); self.assertEqual([], ids(tag="deutsch"))  # removed tag
         self.assertEqual(1, ix.search(self.rows, limit=1)["returned"]); self.assertEqual(2, ix.search(self.rows, limit=1)["total"])
 
     def test_metadata_has_path_filename_category_tags_summary(self):

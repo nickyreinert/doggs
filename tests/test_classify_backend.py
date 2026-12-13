@@ -15,8 +15,8 @@ import claude_budget as cb
 
 BERLIN = cb.TIMEZONE
 NIGHT, DAY = datetime(2026, 12, 12, 3, 0, tzinfo=BERLIN), datetime(2026, 12, 12, 14, 0, tzinfo=BERLIN)
-CLAUDE_ANSWER = json.dumps({"date": "2024-03-05", "filename": "allianz-hausrat-beitrag", "category": "insurance", "tags": ["versicherung", "deutsch", "hausrat"], "summary": "Claude summary."})
-OLLAMA_ANSWER = {"message": {"content": json.dumps({"category": "insurance", "filename": "ollama-lokal", "summary": "Lokale Zusammenfassung.", "tags": ["versicherung", "hausrat"]})}}
+CLAUDE_ANSWER = json.dumps({"date": "2024-03-05", "filename": "allianz-hausrat-beitrag", "category": "versicherung", "tags": ["versicherung", "deutsch", "hausrat"], "summary": "Claude summary."})
+OLLAMA_ANSWER = {"message": {"content": json.dumps({"category": "versicherung", "filename": "ollama-lokal", "summary": "Lokale Zusammenfassung.", "tags": ["versicherung", "hausrat"]})}}
 LONG_TEXT = "Allianz Hausratversicherung Beitragsanpassung zum Jahreswechsel Versicherungsnummer 12345 " * 3
 
 
@@ -79,7 +79,7 @@ class ClassifyBackendTests(unittest.TestCase):
         self.cli_mock.assert_not_called(); self.assertEqual(1, self.post.call_count)
         self.assertIn("/api/chat", self.post.call_args.args[0])
         row = self.row()
-        self.assertEqual(("insurance", "llm", ""), (row["category"], row["category_source"], row["llm_status"])); self.assertEqual("Lokale Zusammenfassung.", row["summary"]); self.assertEqual("ollama", row["extraction_method"])
+        self.assertEqual(("versicherung", "llm", ""), (row["category"], row["category_source"], row["llm_status"])); self.assertEqual("Lokale Zusammenfassung.", row["summary"]); self.assertEqual("ollama", row["extraction_method"])
         self.assertEqual(0, self.doggs.claude_status(DAY)["calls_today"]); self.assertFalse((self.root / "usage.jsonl").exists()); self.assertFalse((self.root / "budget.json").exists())
 
     def test_ollama_failure_marks_llm_failed(self):

@@ -14,45 +14,45 @@ from collections import Counter
 # "rechnungsnummer" but not "abrechnung"), "*word" matches anywhere (German compounds
 # such as "haftpflichtversicherung"), "=word" matches the whole word only.
 SEED_KEYWORDS = {
-    "invoice": {
+    "rechnung": {
         "rechnung": 3, "rechnungsnummer": 3, "rechnungsbetrag": 3, "rechnungsdatum": 3, "invoice": 3,
         "gesamtbetrag": 2, "zahlbar": 2, "zahlungsziel": 2, "mahnung": 2, "gutschrift": 2, "nettobetrag": 2,
         "=mwst": 1, "faellig": 1, "lieferschein": 1, "bestellnummer": 1, "kundennummer": 1, "buchungsbestaetigung": 1, "bestellbestaetigung": 1,
         "receipt": 3, "quittung": 3, "kassenbon": 3, "=total": 1, "=amount": 1,
     },
-    "banking": {
+    "bank": {
         "kontoauszug": 4, "girokonto": 3, "kontostand": 3, "dauerauftrag": 3, "tagesgeld": 3, "festgeld": 3,
         "kreditkartenabrechnung": 3, "kreditkarte": 2, "depot": 2, "wertpapier": 2, "darlehen": 2, "kontoeroeffnung": 3,
         "ueberweisung": 1, "sparkasse": 2, "volksbank": 2, "commerzbank": 2, "comdirect": 2, "postbank": 2,
         "deutsche bank": 2, "=dkb": 2, "=n26": 2, "=saldo": 1, "zinsen": 1,
     },
-    "tax-office": {
+    "finanzamt": {
         "finanzamt": 4, "steuerbescheid": 4, "einkommensteuer": 3, "steuererklaerung": 3, "steueridentifikationsnummer": 3,
         "steuernummer": 2, "=elster": 2, "voranmeldung": 2, "*steuerbescheid": 2, "lohnsteuerbescheinigung": 2,
         "festsetzung": 1, "veranlagung": 2, "kirchensteuer": 1,
     },
-    "insurance": {
+    "versicherung": {
         "*versicherung": 2, "versicherungsschein": 3, "versicherungsnehmer": 3, "versicherungsnummer": 2,
         "schadennummer": 3, "schadensmeldung": 3, "*krankenversicherung": 2, "krankenkasse": 2, "haftpflicht": 2,
         "hausrat": 2, "beitragsanpassung": 3, "=aok": 2, "barmer": 2, "techniker krankenkasse": 2, "allianz": 1, "=huk": 1,
     },
-    "contract": {
+    "vertrag": {
         "*vertrag": 2, "kuendigung": 3, "*vereinbarung": 2, "mietvertrag": 3, "arbeitsvertrag": 3, "kaufvertrag": 3,
         "vertragsbestaetigung": 3, "auftragsbestaetigung": 2, "laufzeit": 1, "=agb": 1, "unterschrift": 1, "angebot": 1,
     },
-    "financial-document": {
+    "finanzdokument": {
         "gehaltsabrechnung": 4, "entgeltabrechnung": 4, "lohnabrechnung": 4, "verdienstabrechnung": 4, "auszahlungsbetrag": 3,
         "quittung": 3, "kassenbon": 3, "kaufbeleg": 3, "zahlungsbestaetigung": 2, "renteninformation": 3,
         "sozialversicherungsnachweis": 3, "zuwendungsbestaetigung": 3, "spendenquittung": 3, "dividende": 2,
         "jahresbescheinigung": 2, "=brutto": 1, "=beleg": 1,
     },
-    "outgoing": {
+    "ausgang": {
         "abschlag": 3, "zaehlerstand": 3, "verbrauchsabrechnung": 3, "nebenkosten": 3, "betriebskosten": 3,
         "rundfunkbeitrag": 3, "jahresabrechnung": 2, "erdgas": 2, "*fernwaerme": 2, "mobilfunk": 2, "=kwh": 2,
         "=strom": 2, "*stromlieferung": 2, "=miete": 2, "vattenfall": 2, "naturstrom": 2, "eprimo": 2, "gasag": 2,
         "telekom": 1, "vodafone": 1, "=dsl": 1, "internet": 1,
     },
-    "personal": {
+    "persoenlich": {
         "*arzt": 2, "befund": 3, "diagnose": 2, "attest": 2, "patient": 2, "arbeitsunfaehigkeit": 3, "*zeugnis": 2,
         "*urkunde": 2, "personalausweis": 3, "reisepass": 3, "meldebescheinigung": 3, "impf": 2, "rezept": 2,
         "=kita": 2, "*schule": 1, "*therapie": 2, "krankenhaus": 2, "klinik": 2, "praxis": 1,
@@ -73,7 +73,7 @@ the and for with from this that your you are our not have has will page date
 """.split())
 
 ALPHA, SEED_SCALE, MAX_WORDS, MAX_FEATURE_COUNT = 0.5, 2.0, 400, 3
-UNTRAINED = {"misc"}
+UNTRAINED = {"sonstiges"}
 
 
 def normalize(text):

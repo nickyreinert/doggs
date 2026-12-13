@@ -43,7 +43,7 @@ class BrowsingTests(unittest.TestCase):
     def row(self, row_id="a", **values):
         row = dict.fromkeys(self.doggs.FIELDNAMES, "")
         row.update(id=row_id, stored_path="2025/invoice.pdf", location="archive", year="2025",
-                   date="2025-01-01", category="invoice", tokens="bank,tax", ocr_text="searchable content")
+                   date="2025-01-01", category="rechnung", tokens="bank,tax", ocr_text="searchable content")
         row.update(values)
         return row
 
@@ -104,10 +104,10 @@ class BrowsingTests(unittest.TestCase):
         signature = self.doggs.index_signature()
         self.external_write([self.row(summary="edited")])
         with patch.object(self.doggs, "index_signature", return_value=signature):
-            self.doggs.mutate_row("a", lambda row: row.update(category="contract"))
+            self.doggs.mutate_row("a", lambda row: row.update(category="vertrag"))
         row = self.doggs.read_rows()[0]
         self.assertEqual(row["summary"], "edited")
-        self.assertEqual(row["category"], "contract")
+        self.assertEqual(row["category"], "vertrag")
 
     def test_ui_transactions_preserve_external_edits_with_unchanged_signature(self):
         self.doggs.write_rows([self.row(summary="before")])
@@ -142,14 +142,14 @@ class BrowsingTests(unittest.TestCase):
 
     def test_facets_exclude_their_own_filter_and_resolve_aliases(self):
         self.doggs.write_rows([
-            self.row("a"), self.row("b", year="2024", category="contract", stored_path="2024/contract.txt"),
-            self.row("c", category="contract", stored_path="2025/contract.txt"),
+            self.row("a"), self.row("b", year="2024", category="vertrag", stored_path="2024/contract.txt"),
+            self.row("c", category="vertrag", stored_path="2025/contract.txt"),
             self.row("d", year="2024", stored_path="2024/invoice.pdf"),
         ])
-        data = self.client.get("/api/index?years=2025&categories=invoice&types=pdf&tokens=bank&document=b").json
+        data = self.client.get("/api/index?years=2025&categories=rechnung&types=pdf&tokens=bank&document=b").json
         self.assertEqual([row["id"] for row in data["files"]], ["a"])
         self.assertEqual({item["value"]: item["count"] for item in data["years"]}, {"2025": 1, "2024": 1})
-        self.assertEqual({item["value"]: item["count"] for item in data["categories"]}["contract"], 0)
+        self.assertEqual({item["value"]: item["count"] for item in data["categories"]}["vertrag"], 0)
         self.assertEqual(data["types"], [{"value": "pdf", "count": 1, "selected": True}])
         self.assertEqual(data["tags"], [{"value": "banking", "count": 1, "selected": True}])
         self.assertEqual(data["selected_file"]["id"], "b")
@@ -157,10 +157,10 @@ class BrowsingTests(unittest.TestCase):
     def test_type_facet_lists_present_types_by_count_and_filters_csv(self):
         self.doggs.write_rows([
             self.row("a", stored_path="2025/invoice.pdf"),
-            self.row("b", stored_path="2025/export.CSV", category="misc"),
-            self.row("c", stored_path="2025/sales.csv", category="misc"),
-            self.row("d", stored_path="2025/notes.pdf", category="misc"),
-            self.row("e", stored_path="2025/scan.pdf", category="misc"),
+            self.row("b", stored_path="2025/export.CSV", category="sonstiges"),
+            self.row("c", stored_path="2025/sales.csv", category="sonstiges"),
+            self.row("d", stored_path="2025/notes.pdf", category="sonstiges"),
+            self.row("e", stored_path="2025/scan.pdf", category="sonstiges"),
         ])
         data = self.client.get("/api/index").json
         self.assertEqual(data["types"], [
@@ -513,7 +513,7 @@ class BrowsingTests(unittest.TestCase):
     def test_reextraction_preserves_custom_title(self):
         row = self.row(display_title="My permanent title", pdf_title="Embedded title")
         heuristic = {"classification": "document", "summary": "New extracted summary", "slug": "new", "tags": []}
-        with patch.object(self.doggs, "choose_category", return_value=("invoice", "manual")), patch.object(self.doggs, "match_rule", return_value=(None, [])):
+        with patch.object(self.doggs, "choose_category", return_value=("rechnung", "manual")), patch.object(self.doggs, "match_rule", return_value=(None, [])):
             self.doggs.replace_extracted_result(row, heuristic, {}, "Document content", "scan.pdf")
         self.assertEqual(row["display_title"], "My permanent title")
         self.assertEqual(row["pdf_title"], "Embedded title")
