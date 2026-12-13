@@ -303,7 +303,7 @@ class BrowsingTests(unittest.TestCase):
         js = self.client.get("/static/js/app.js").get_data(as_text=True)
         css = self.client.get("/static/css/app.css").get_data(as_text=True)
         self.assertIn("p.set('extraction', state.extraction)", js)
-        self.assertIn("' new / ' + c.old + ' old'", js)
+        self.assertIn("'Backlog: ' + backlog", js)  # footer shows the backlog instead of the selection's new/old counts
         # The rows carry no extraction mark any more (no trailing "new/old" label); the sidebar filter and footer count remain.
         self.assertNotIn("ext-mark", js); self.assertNotIn(".ext-mark", css)
 

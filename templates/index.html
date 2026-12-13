@@ -194,7 +194,7 @@
       <span class="status-item" id="ollamaItem" tabindex="0" hidden data-tip="Ollama (shown only while it is used)"><span class="dot" id="ollamaDot"></span><span id="ollamaStatus"></span></span>
       <span class="status-item" id="extractionStatus" tabindex="0" data-tip="Documents in the current selection extracted with the current method (new) or not (old)."></span>
       <span class="status-item muted" id="modelStatus" tabindex="0"></span>
-      <button type="button" class="status-item status-pipeline" id="pipelineSummary" data-tip="Documents waiting in the inbox. Click to expand or collapse the queue (Ctrl+Space)"><span id="pipelineCount">…</span></button>
+      <button type="button" class="status-item status-pipeline" id="pipelineSummary" data-tip="Inbox waiting count. Click to expand or collapse the journal of everything in the pipeline (Ctrl+Space)"><span id="pipelineCount">…</span></button>
     </div>
     <div class="footer-actions" id="footerActions">
       <button type="button" class="button footer-button" id="pausePipeline" data-tip="Pause or resume processing of new documents (Ctrl+P). A document that is already running is finished first."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><span id="pausePipelineLabel">Pause</span></button>
@@ -206,7 +206,6 @@
     </div>
   </div>
   <div class="pipeline" id="pipeline">
-    <div class="pipeline-head"><span id="ocrStatus"></span></div>
     <ul class="pipeline-list" id="pipelineList"></ul>
     <div class="pipeline-error" id="pipelineError"></div>
   </div>

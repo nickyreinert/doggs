@@ -217,7 +217,6 @@ async function refresh({ background = false } = {}) {
     $('duplicateCount').textContent = d.duplicates_count || 0;
     $('missingOcrCount').textContent = d.missing_ocr_count || 0;
     $('staleCount').textContent = d.stale_count || 0;
-    renderExtractionStatus(d.extraction_counts);
     renderFiles(list);
     if (!sameFilters) $('files').scrollTop = 0;
     if (selectedId && $('duplicatesView').classList.contains('open') && !state.requestedDocument) return;
@@ -1134,7 +1133,7 @@ async function refreshStatus() {
     if (backend === 'ollama') { $('modelStatus').textContent = uiText('backendLocalLlm', { model: s.model || '' }); setTip($('modelStatus'), uiText('backendLocalTip', { label: s.classify_backend_label || 'Local LLM (Ollama)', model: s.model || '' })); }
     else if (backend === 'heuristic') { $('modelStatus').textContent = uiText('backendHeuristic'); setTip($('modelStatus'), uiText('backendHeuristicTip')); }
     else {
-      $('modelStatus').textContent = c.model ? uiText('claudeShort', { model: shortModel(c.model), spent: Number(c.spent_eur).toFixed(2), budget: Number(c.daily_budget_eur).toFixed(2) }) : shortModel(s.classify_backend_label || 'Claude Haiku');
+      $('modelStatus').textContent = uiText('claudeShort', { model: shortModel(c.model || s.classify_backend_label || 'Claude Haiku').toLowerCase() });
       setTip($('modelStatus'), c.model ? uiText('claudeTip', { model: c.model, state: c.automatic_allowed ? 'automatic runs are on' : c.budget_exhausted ? 'budget used up today' : 'automatic runs start at ' + c.night_start, start: c.night_start, end: c.night_end, spent: Number(c.spent_eur).toFixed(2), budget: Number(c.daily_budget_eur).toFixed(2) }) : '');
     }
     const rescan = s.rescan || {};
@@ -1144,18 +1143,28 @@ async function refreshStatus() {
     $('pipelineCount').textContent = p.waiting_count + ' waiting' + pauseState + (!p.paused && p.processing ? ' · ' + p.processing : '') + rescanProgress;
     $('pausePipelineLabel').textContent = uiText(p.paused ? 'resumePipeline' : 'pausePipeline');
     $('stopScan').hidden = !rescanActive;
-    const rc = s.reclassify || {}, rcRunning = rc.state === 'running';
+    const rc = s.reclassify || {}, rcRunning = rc.state === 'running', rcQueue = rc.queue || [];
     $('rcStatus').hidden = !rcRunning;
-    if (rcRunning) $('rcStatusText').textContent = uiText('rcProgress', { current: rc.current || 0, total: rc.total || 0, ok: rc.ok || 0, ocr: rc.ocr_ran || 0, failed: rc.failed?.length ? uiText('rcFailed', { n: rc.failed.length, reasons: [...new Set(rc.failed.map(f => f.reason))].join('; ') }) : '' });
-    $('ocrStatus').textContent = 'OCR ' + s.ocr_language + ': ' + (s.ocr_available ? 'available' : 'missing');
-    const entries = p.waiting.map(x => '<li>' + x.name + ' · ' + Math.ceil(x.size / 1024) + ' KB · ' + x.state + '</li>');
-    if (rescanActive) {
-      const rescanEntries = (rescan.queue || []).slice(rescan.current + (rescan.processing ? 1 : 0), rescan.current + 31).map(name => '<li>' + name + ' · queued for quick OCR and classification</li>');
-      rescanEntries.unshift('<li>' + (p.paused && !rescan.processing ? 'Re-scan paused' : 'Re-scanning ' + (rescan.processing || 'documents')) + ' · ' + rescan.current + '/' + rescan.total + ' · quick OCR and classification</li>');
-      entries.unshift(...rescanEntries);
+    if (rcRunning) {
+      $('rcStatusText').textContent = uiText('rcProgress', { current: rc.current || 0, total: rc.total || 0, failed: rc.failed?.length || 0 });
+      setTip($('rcStatus'), rc.failed?.length ? [...new Set(rc.failed.map(f => f.reason))].join('; ') : 'Re-classify progress');
     }
-    $('pipelineList').innerHTML = entries.length ? entries.join('') : '<li>Nothing waiting.</li>';
+    // Journal: every document in the pipeline (inbox, re-scan queue, re-classify queue), one row each, with its state.
+    const journal = [];
+    p.waiting.forEach(x => journal.push({ name: x.name, state: x.state === 'processing' ? 'processing' : 'waiting in queue' }));
+    const rescanRest = rescanActive ? (rescan.queue || []).slice(rescan.current) : [];
+    rescanRest.forEach((name, i) => journal.push({ name, state: i === 0 && rescan.processing ? 'processing' : 'waiting in queue' }));
+    const rcRest = rcRunning ? rcQueue.slice(rc.current || 0) : [];
+    rcRest.forEach((name, i) => journal.push({ name, state: i === 0 ? 'processing' : 'waiting in queue' }));
+    // Backlog = everything still in the pipeline; all done when nothing waits; unsupported files are shown when nothing else is left.
     const unsupported = p.unsupported || [];
+    const backlog = p.waiting_count + rescanRest.length + rcRest.length;
+    $('extractionStatus').textContent = backlog ? 'Backlog: ' + backlog : unsupported.length ? 'Unsupported: ' + unsupported.length : 'All done';
+    setTip($('extractionStatus'), 'Documents still in the pipeline: inbox, re-scan and re-classify. Unsupported files stay in the inbox until they are fixed or moved.');
+    const items = journal.slice(0, 50).map(({ name, state }) => { const li = document.createElement('li'); li.textContent = name + ' · ' + state; return li });
+    if (journal.length > 50) { const li = document.createElement('li'); li.textContent = '… ' + (journal.length - 50) + ' more'; items.push(li) }
+    if (!items.length) { const li = document.createElement('li'); li.textContent = 'Nothing waiting.'; items.push(li) }
+    $('pipelineList').replaceChildren(...items);
     $('pipelineError').textContent = rescan.error || p.last_error || (unsupported.length ? 'Unsupported files left in the incoming folder: ' + unsupported.slice(0, 5).join(', ') + (unsupported.length > 5 ? ' …' : '') : '');
   } catch {
     // Status unknown: do not guess about Ollama, keep it hidden.
@@ -1620,12 +1629,6 @@ document.querySelectorAll('.density-switch [data-density]').forEach(b => b.oncli
 applyDensity(store.get(DENSITY_KEY));
 function applyExtractionFilter() {
   document.querySelectorAll('#extractionFilter [data-extraction]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.extraction === state.extraction)));
-}
-function renderExtractionStatus(c) {
-  const e = $('extractionStatus');
-  if (!c) { e.textContent = ''; return }
-  e.textContent = c.new + ' new / ' + c.old + ' old';
-  setTip(e, 'Extraction in the current selection: ' + c.new + ' extracted with the current method (' + c.method + '), ' + c.old + ' old or not marked.');
 }
 document.querySelectorAll('#extractionFilter [data-extraction]').forEach(b => b.onclick = () => { state.extraction = b.dataset.extraction; applyExtractionFilter(); syncUrl(true); refresh() });
 $('missingOcr').onchange = e => { state.missingOcr = e.target.checked; syncUrl(true); refresh() };

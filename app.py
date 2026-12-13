@@ -135,7 +135,7 @@ PIPELINE_STATE = {"processing": "", "last_scan": "", "last_error": "", "unsuppor
 FULL_SCAN_STATE = {}
 OCR_SCAN_STATE = {}
 NORMAL_SCAN_STATE = {}
-RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0}
+RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0, "queue": []}
 QUEUE_LOCK = threading.Lock()
 RESCAN_STATE = {"state": "idle", "current": 0, "total": 0, "processing": "", "queue": [], "stop_requested": False, "error": ""}
 SCHEDULE_STATE = {"last_interval": 0.0, "daily_runs": set()}
@@ -2385,7 +2385,8 @@ def reclassify_route():
     if payload.get("expected_count") != len(ids): return jsonify({"started": False, "message": f"Selection changed: {len(ids)} documents instead of {payload.get('expected_count')}. Reopen the dialog."}), 409
     if RECLASSIFY_STATE["state"] == "running": return jsonify({"started": False, "message": "Re-classification already in progress."}), 409
     if CLASSIFY_BACKEND == "claude" and not shutil.which(llm_claude.settings_from_env()["bin"]): return jsonify({"started": False, "message": "Claude CLI not found (CLAUDE_BIN)."}), 503
-    RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False, ocr_ran=0)
+    names = {row["id"]: Path(row.get("stored_path", "")).name for row in read_rows()}
+    RECLASSIFY_STATE.update(state="running", current=0, total=len(ids), ok=0, failed=[], stop_requested=False, ocr_ran=0, queue=[names.get(row_id, row_id) for row_id in ids])
     threading.Thread(target=run_reclassify, args=(ids,), daemon=True).start()
     return jsonify({"started": True, "count": len(ids), "budget": claude_status()})
 

@@ -432,7 +432,6 @@ input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 0; pa
 .pipeline-open #pipelineToggle svg { transform: rotate(180deg); }
 .pipeline { display: none; max-height: 200px; overflow: auto; padding: 6px 12px 8px; border-top: 1px solid var(--border); }
 .pipeline.open { display: block; }
-.pipeline-head { color: var(--text-3); font-size: 11.5px; }
 .pipeline-list { margin: 4px 0 0; padding-left: 18px; color: var(--text-2); }
 .pipeline-list li { padding: 1px 0; }
 .pipeline-error { color: var(--danger); }
