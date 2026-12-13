@@ -840,32 +840,6 @@ async function fullScan() {
   $('editorStatus').textContent = r.ok ? 'Full OCR scan started.' : 'Could not start the full scan.';
 }
 
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-async function rerunPipeline() {
-  if (!state.selected) return;
-  const id = state.selected.id, button = $('runLlm');
-  const b = await fetch('/api/claude/budget').then(x => x.json()).catch(() => ({}));
-  const left = b.remaining_eur == null ? 'unknown' : Number(b.remaining_eur).toFixed(2) + ' EUR of ' + Number(b.daily_budget_eur).toFixed(2) + ' EUR';
-  if (!confirm('Classify this document with Claude (' + (b.model || 'Haiku') + ') now?\nRemaining budget today: ' + left + ' (local estimate; the Claude CLI does not show your real quota). A manual run works outside the night window.')) return;
-  button.disabled = true;
-  const r = await fetch('/api/file/' + encodeURIComponent(id) + '/rerun-pipeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
-  if (!r.ok) { button.disabled = false; $('editorStatus').textContent = 'Could not start the extraction.'; return }
-  $('editorStatus').textContent = 'Claude extraction queued…';
-  for (let attempt = 0; attempt < 120; attempt++) {
-    await delay(1000);
-    const details = await fetch('/api/file/' + encodeURIComponent(id) + '/details').then(response => response.ok ? response.json() : null);
-    const job = details?.normal_scan || {};
-    if (['queued', 'running'].includes(job.state)) { $('editorStatus').textContent = 'LLM extraction is running…'; continue }
-    button.disabled = false;
-    if (job.state === 'complete') { await refresh(); $('editorStatus').textContent = 'Extracted fields and archive filename updated; custom tags kept. ' + (job.note || ''); return }
-    $('editorStatus').textContent = job.error || 'LLM extraction did not complete.';
-    return;
-  }
-  button.disabled = false;
-  $('editorStatus').textContent = 'LLM extraction is still running; refresh shortly.';
-}
-
 async function ignoreTag(tag) {
   await fetch('/api/tags/' + encodeURIComponent(tag) + '/ignore', { method: 'POST' });
   $('editorStatus').textContent = 'Tag ignored everywhere.';
@@ -1145,20 +1119,23 @@ async function refreshStatus() {
     $('stopScan').hidden = !rescanActive;
     const rc = s.reclassify || {}, rcRunning = rc.state === 'running', rcQueue = rc.queue || [];
     $('rcStatus').hidden = !rcRunning;
+    $('reclassifyStop').hidden = !rcRunning;
     if (rcRunning) {
       $('rcStatusText').textContent = uiText('rcProgress', { current: rc.current || 0, total: rc.total || 0, failed: rc.failed?.length || 0 });
       setTip($('rcStatus'), rc.failed?.length ? [...new Set(rc.failed.map(f => f.reason))].join('; ') : 'Re-classify progress');
     }
     // Journal: every document in the pipeline (inbox, re-scan queue, re-classify queue), one row each, with its state.
     const journal = [];
-    p.waiting.forEach(x => journal.push({ name: x.name, state: x.state === 'processing' ? 'processing' : 'waiting in queue' }));
+    p.waiting.forEach(x => journal.push({ name: x.name, state: x.state === 'processing' ? 'in Verarbeitung' : 'in Warteschlange' }));
     const rescanRest = rescanActive ? (rescan.queue || []).slice(rescan.current) : [];
-    rescanRest.forEach((name, i) => journal.push({ name, state: i === 0 && rescan.processing ? 'processing' : 'waiting in queue' }));
-    const rcRest = rcRunning ? rcQueue.slice(rc.current || 0) : [];
-    rcRest.forEach((name, i) => journal.push({ name, state: i === 0 ? 'processing' : 'waiting in queue' }));
+    rescanRest.forEach((name, i) => journal.push({ name, state: i === 0 && rescan.processing ? 'in Verarbeitung' : 'in Warteschlange' }));
+    // Re-classify: the running run's list, with finished rows (fertig / fehlgeschlagen) from `done`, the current row's phase from `phase`, the rest queued.
+    const rcDone = rc.done || [];
+    const rcRows = rcRunning ? rcQueue.slice(rc.current || 0) : [];
+    if (rcRunning) rcQueue.forEach((name, i) => journal.push({ name, state: i < (rc.current || 0) ? (rcDone[i] || 'fertig') : i === (rc.current || 0) ? (rc.phase || 'wird klassifiziert') : 'in Warteschlange' }));
     // Backlog = everything still in the pipeline; all done when nothing waits; unsupported files are shown when nothing else is left.
     const unsupported = p.unsupported || [];
-    const backlog = p.waiting_count + rescanRest.length + rcRest.length;
+    const backlog = p.waiting_count + rescanRest.length + rcRows.length;
     $('extractionStatus').textContent = backlog ? 'Backlog: ' + backlog : unsupported.length ? 'Unsupported: ' + unsupported.length : 'All done';
     setTip($('extractionStatus'), 'Documents still in the pipeline: inbox, re-scan and re-classify. Unsupported files stay in the inbox until they are fixed or moved.');
     const items = journal.slice(0, 50).map(({ name, state }) => { const li = document.createElement('li'); li.textContent = name + ' · ' + state; return li });
@@ -1657,7 +1634,6 @@ $('categoryInput').onchange = moveDocumentCategory;
 $('clearMulti').onclick = clearMulti;
 $('runOcr').onclick = () => runOcr(false);
 $('runOcrAll').onclick = () => runOcr(true);
-$('runLlm').onclick = rerunPipeline;
 $('closeDuplicatesButton').onclick = () => closeDuplicates(true);
 $('pipelineToggle').onclick = togglePipeline;
 $('scanNow').onclick = async () => {

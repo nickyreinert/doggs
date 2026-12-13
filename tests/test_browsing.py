@@ -386,7 +386,7 @@ class BrowsingTests(unittest.TestCase):
             self.assertIn(f'id="{ident}"', actions_html); self.assertNotIn(f'id="{ident}"', status_html)
         order = [actions_html.index(f'id="{i}"') for i in ("pausePipeline", "scanNow", "reclassifyButton")]
         self.assertEqual(order, sorted(order))
-        self.assertEqual(actions_html.count('class="button'), 5)  # Pause, re-scan, stop, tag review, re-classify
+        self.assertEqual(actions_html.count('class="button'), 6)  # Pause, re-scan, stop, re-classify stop, tag review, re-classify
 
     def test_js_has_no_global_t_and_first_run_check_fails_soft(self):
         import re

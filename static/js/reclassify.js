@@ -26,8 +26,8 @@
     renderDialog();
   }
 
-  async function load() {
-    sel.chosen = new Set(multi.size ? multi : state.selected ? [state.selected.id] : []);
+  async function load(ids) {
+    sel.chosen = new Set(ids || (multi.size ? multi : state.selected ? [state.selected.id] : []));
     sel.estimateUsd = null; sel.model = ''; sel.counted = 0;
     renderDialog();
     await updateEstimate();
@@ -64,6 +64,11 @@
     if (!multi.size && !state.selected) { showToast(uiText('rcNothingSelected')); return; }
     if (sel.running) { showToast(uiText('rcAlreadyRunning')); return; }
     el('reclassifyDialog').showModal(); load();
+  };
+  el('runLlm').onclick = () => {  // "Re-classify this document" in the preview: same dialog, this one document
+    if (!state.selected) return;
+    if (sel.running) { showToast(uiText('rcAlreadyRunning')); return; }
+    el('reclassifyDialog').showModal(); load([state.selected.id]);
   };
   el('reclassifyRun').onclick = run;
   el('reclassifyStop').onclick = () => fetch('/api/reclassify/stop', { method: 'POST' });

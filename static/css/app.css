@@ -103,6 +103,7 @@ input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 0; pa
   transition: background .12s, border-color .12s, color .12s;
 }
 .button:hover, .action:hover { background: var(--surface-2); }
+#runLlm:focus-visible { outline: none; }  /* no blue ring on the single-document re-classify button (it looks like the other secondary buttons) */
 .button.primary, .action.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .button.primary:hover, .action.primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
 .button.ghost { border-color: transparent; background: transparent; color: var(--text-2); }

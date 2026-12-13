@@ -135,7 +135,7 @@ PIPELINE_STATE = {"processing": "", "last_scan": "", "last_error": "", "unsuppor
 FULL_SCAN_STATE = {}
 OCR_SCAN_STATE = {}
 NORMAL_SCAN_STATE = {}
-RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0, "queue": []}
+RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed": [], "stop_requested": False, "ocr_ran": 0, "queue": [], "phase": "", "done": []}  # phase: current row's step; done: "fertig"/"fehlgeschlagen" per finished row
 QUEUE_LOCK = threading.Lock()
 RESCAN_STATE = {"state": "idle", "current": 0, "total": 0, "processing": "", "queue": [], "stop_requested": False, "error": ""}
 SCHEDULE_STATE = {"last_interval": 0.0, "daily_runs": set()}
@@ -1047,6 +1047,7 @@ def reclassify_one(row_id, extractor=None, allow_ocr=False, notes=None, automati
     text = row.get("ocr_text", "")
     if not text.strip(): text = document_content(path, ocr=False)[0]
     if len(text.strip()) < 20 and allow_ocr and path.suffix.lower() in IMAGE_FORMATS | {".pdf"}:
+        RECLASSIFY_STATE["phase"] = "OCR läuft"
         fresh = ocr_text(path, all_pages=False)
         if fresh:
             text = fresh; STATUS_CACHE["payload"] = None
@@ -1060,6 +1061,7 @@ def reclassify_one(row_id, extractor=None, allow_ocr=False, notes=None, automati
     clipped = path.suffix.lower() == ".pdf" and row.get("source") == "ocr"  # the cache holds only the OCR'd top region of page 1
     extractor = extractor or classification_extractor(clipped)
     if extractor is None: return "classification is set to heuristics only (Settings)"
+    RECLASSIFY_STATE["phase"] = "wird klassifiziert"
     with claude_usage.document(row_id, filename): extracted = extractor(analysis, path)
     if not extracted: return fail(f"{'Claude' if CLASSIFY_BACKEND == 'claude' else 'The local LLM'} gave no usable result", LLM_FAILED)
     heuristic = heuristic_extract(analysis, filename)
@@ -1088,17 +1090,19 @@ def process_llm_queue(now=None, extractor=None, run_id=None):
     return done
 
 def run_reclassify(row_ids, extractor=None):
-    RECLASSIFY_STATE.update(state="running", current=0, total=len(row_ids), ok=0, failed=[], stop_requested=False, ocr_ran=0)
+    RECLASSIFY_STATE.update(state="running", current=0, total=len(row_ids), ok=0, failed=[], stop_requested=False, ocr_ran=0, phase="", done=[])
     try:
         with claude_usage.run(CLAUDE_USAGE_PATH, "manual_reclassify", now=current_time()):
             for row_id in row_ids:
                 if RECLASSIFY_STATE["stop_requested"]:
                     RECLASSIFY_STATE["state"] = "cancelled"; return
+                RECLASSIFY_STATE["phase"] = ""
                 try: reason = reclassify_one(row_id, extractor, allow_ocr=True)
                 except Exception as exc:
                     log.exception("Re-classification failed for %s", row_id); reason = str(exc) or exc.__class__.__name__
                 if reason: RECLASSIFY_STATE["failed"].append({"id": row_id, "reason": reason})
                 else: RECLASSIFY_STATE["ok"] += 1
+                RECLASSIFY_STATE["done"].append("fehlgeschlagen" if reason else "fertig")
                 RECLASSIFY_STATE["current"] += 1
             RECLASSIFY_STATE["state"] = "complete"
     except Exception as exc:
