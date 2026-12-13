@@ -62,15 +62,15 @@ class Parsing(unittest.TestCase):
 
     def test_prompt_forbids_places_names_and_unlisted_categories(self):
         prompt = lc.build_prompt("Text " * 10, VOCAB)
-        for phrase in ("place names", "addresses", "name of the person the document is addressed to", "no catch-all"):
+        for phrase in ("Ortsnamen", "Adressen", "Namen der Person", "Sammelkategorie"):
             self.assertIn(phrase, prompt)
         self.assertNotIn("sonstiges", prompt)
         for name in ("karriere", "persoenlich", "familie"): self.assertIn(f"- {name}:", prompt)
 
     def test_prompt_requires_german_tag_labels(self):
         prompt = lc.build_prompt("Text " * 10, VOCAB)
-        self.assertIn("Write every tag in German", prompt)
-        self.assertIn('"rechnung" for "invoice"', prompt)
+        self.assertIn("deutschen Label", prompt)
+        self.assertIn('"rechnung" für invoice', prompt)
         self.assertIn("rechnung (invoice)", prompt)
         self.assertEqual("rechnung", lc.german_tag_labels(VOCAB)["invoice"])
         self.assertEqual(lc.normalise_tag("rechnung", VOCAB), "invoice")
@@ -223,6 +223,61 @@ class AppFallback(unittest.TestCase):
         self.assertTrue(out["controlled"]); self.assertEqual("insurance", out["category"]); self.assertEqual("2024-03-05", out["date"])
         self.assertEqual(out["tags"], self.app.combined_tags({"tags": ["noise"]}, out, ""))
         self.assertIn("firma-xyz", json.loads((Path(self.tmp.name) / "p.json").read_text()))
+
+
+class PromptSettings(unittest.TestCase):
+    """Stored Haiku prompt texts: empty falls back to the German default, custom text is used, placeholders are filled."""
+
+    def test_empty_stored_prompt_falls_back_to_german_default(self):
+        for empty in (None, "", "   "):
+            self.assertEqual(lc.DEFAULT_METADATA_PROMPT, lc.metadata_template(empty))
+            self.assertEqual(lc.DEFAULT_REVIEW_PROMPT, lc.review_template(empty))
+            self.assertEqual(lc.build_prompt("Text " * 10, VOCAB), lc.build_prompt("Text " * 10, VOCAB, template=empty))
+            self.assertEqual(lc.build_review_prompt([("rechnung", 2)]), lc.build_review_prompt([("rechnung", 2)], empty))
+        self.assertIn("Du sortierst", lc.DEFAULT_METADATA_PROMPT)
+        self.assertIn("Du prüfst", lc.DEFAULT_REVIEW_PROMPT)
+
+    def test_custom_stored_prompt_is_used(self):
+        custom = "Eigener Auftrag. Felder: {vocabulary}. Text: {text}"
+        self.assertEqual(custom.strip(), lc.metadata_template(f"  {custom}  "))
+        prompt = lc.build_prompt("Rechnung Allianz", VOCAB, template=custom)
+        self.assertTrue(prompt.startswith("Eigener Auftrag."))
+        self.assertNotIn("Du sortierst", prompt)
+        review = lc.build_review_prompt([("allianz", 4)], "Eigene Prüfung:\n{tags}")
+        self.assertEqual("Eigene Prüfung:\nallianz (4)", review)
+
+    def test_placeholders_are_filled(self):
+        prompt = lc.build_prompt("Rechnung von Allianz", VOCAB)
+        self.assertNotIn("{vocabulary}", prompt); self.assertNotIn("{text}", prompt)
+        self.assertNotIn("{min_tags}", prompt); self.assertNotIn("{max_tags}", prompt); self.assertNotIn("{summary_max}", prompt)
+        self.assertIn(f"{VOCAB['min_tags']} bis {VOCAB['max_tags']} Tags", prompt)
+        self.assertIn(f"höchstens {lc.SUMMARY_MAX} Zeichen", prompt)
+        self.assertIn("rechnung (invoice)", prompt)
+        self.assertIn("Rechnung von Allianz", prompt)
+
+    def test_document_text_with_placeholder_syntax_is_not_expanded(self):
+        prompt = lc.build_prompt("Inhalt {vocabulary} {min_tags}", VOCAB, template="Liste: {vocabulary}\n<document>\n{text}\n</document>")
+        self.assertIn("<document>\nInhalt {vocabulary} {min_tags}\n</document>", prompt)
+
+    def test_missing_placeholder_is_appended(self):
+        prompt = lc.build_prompt("Dokumenttext", VOCAB, template="Nur Anweisung ohne Platzhalter.")
+        self.assertTrue(prompt.startswith("Nur Anweisung ohne Platzhalter."))
+        self.assertIn("Dokumenttext", prompt)
+        self.assertIn("rechnung (invoice)", prompt)
+
+    def test_classify_uses_stored_prompt_from_cfg(self):
+        seen = {}
+        def runner(prompt, cfg): seen["prompt"] = prompt; return json.dumps(GOOD)
+        cfg = {**CFG, "metadata_prompt": "Anweisung {text}"}
+        lc.classify(["Allianz Versicherung Hausrat Beitrag " * 5], cfg, VOCAB, runner=runner)
+        self.assertTrue(seen["prompt"].startswith("Anweisung "))
+        self.assertIn("Allianz Versicherung", seen["prompt"])
+
+    def test_review_uses_stored_prompt_from_cfg(self):
+        seen = []
+        def runner(prompt, cfg): seen.append(prompt); return "rechnung | KEEP | ok"
+        lc.review_tags({"rechnung": 3}, {"review_prompt": "Prüfe: {tags}"}, runner=runner)
+        self.assertEqual("Prüfe: rechnung (3)", seen[0])
 
 
 class Consolidation(unittest.TestCase):

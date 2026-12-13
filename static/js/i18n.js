@@ -68,6 +68,10 @@ const UI = {
   rcCouldNotStart: 'Could not be started.',
   rcUnknown: 'unknown',
   rcNothingSelected: 'Select one or more documents in the list first.',
+  // Settings: Haiku prompts (Tag-Prüfung, Metadata extraction (Volltext))
+  promptResetButton: 'Standard wiederherstellen',
+  reviewPromptHint: 'Platzhalter: {tags} wird durch die Liste der Tags mit Anzahl der Dokumente ersetzt. Das Format TAG | KEEP oder DROP | Begründung muss erhalten bleiben. Leer lassen = eingebauter Standard.',
+  claudeMetadataPromptHint: 'Platzhalter: {vocabulary} = erlaubte Kategorien und Tags, {min_tags} und {max_tags} = Anzahl Tags, {summary_max} = maximale Länge der Zusammenfassung, {text} = Dokumenttext. Fehlt ein Platzhalter, wird sein Inhalt ans Ende angehängt. Leer lassen = eingebauter Standard.',
 };
 window.uiText = (key, params = {}) => { const v = UI[key]; return typeof v === 'function' ? v(params) : v; };
 })();

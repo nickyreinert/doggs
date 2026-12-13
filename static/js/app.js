@@ -1157,7 +1157,7 @@ async function refreshStatus() {
 const SETTINGS_TAB_ALIASES = { general: 'storage', schedule: 'processing', prompts: 'ai', 'external-api': 'integrations', layout: 'appearance' };
 // Classifier choice and prompts at load time: changing them offers to bump the classification version on save.
 let loadedClassifier = '', loadedClassificationVersion = '1';
-const classifierSignature = () => JSON.stringify([$('generalClassifyBackend').value, $('metadataPrompt').value, $('summaryPrompt').value]);
+const classifierSignature = () => JSON.stringify([$('generalClassifyBackend').value, $('metadataPrompt').value, $('summaryPrompt').value, $('reviewPrompt').value, $('claudeMetadataPrompt').value]);
 let settingsDirty = false, settingsDefaults = {}, settingsDiagnostics = null;
 
 function settingsTabName(name) {
@@ -1444,6 +1444,8 @@ async function openSettings(updateUrl = true) {
   populateGeneralSettings(s.general || {}, s.general_locked || {});
   $('metadataPrompt').value = s.prompts.metadata;
   $('summaryPrompt').value = s.prompts.summary;
+  $('reviewPrompt').value = s.prompts.review;
+  $('claudeMetadataPrompt').value = s.prompts.claude_metadata;
   $('classificationVersion').value = s.classification_version || 1;
   loadedClassifier = classifierSignature();
   loadedClassificationVersion = String(s.classification_version || 1);
@@ -1470,7 +1472,7 @@ async function saveSettings(event) {
     rules: collectRules(),
     external_api: { smb_share_url: $('smbShareUrl').value.trim() },
     classification_version: $('classificationVersion').value,
-    prompts: { metadata: $('metadataPrompt').value, summary: $('summaryPrompt').value },
+    prompts: { metadata: $('metadataPrompt').value, summary: $('summaryPrompt').value, review: $('reviewPrompt').value, claude_metadata: $('claudeMetadataPrompt').value },
     schedule: { mode: scheduleMode(), interval_minutes: $('intervalMinutes').value, daily_times: $('dailyTimes').value.split(/[\s,]+/).filter(Boolean) },
     general: { ...Object.fromEntries(Object.entries(GENERAL_FIELDS).map(([id, key]) => [key, $(id).value.trim()])), recursive_scan: $('generalRecursive').checked, ocr_auto: $('generalOcrAuto').checked }
   };
@@ -1666,8 +1668,9 @@ $('settingsForm').addEventListener('input', event => { if (event.target.id !== '
 $('settingsForm').addEventListener('change', event => { if (event.target.id !== 'tagAliasSearch' && !event.target.closest('#themeGrid')) setSettingsDirty(true) });
 $('categoriesInput').addEventListener('input', updateSettingsCounts);
 $('testOllama').onclick = () => loadSettingsDiagnostics($('generalOllamaUrl').value.trim());
+document.querySelectorAll('[data-ui]').forEach(element => element.textContent = uiText(element.dataset.ui));
 document.querySelectorAll('[data-reset-prompt]').forEach(button => button.onclick = () => {
-  const key = button.dataset.resetPrompt, field = $(key + 'Prompt');
+  const key = button.dataset.resetPrompt, field = $(button.dataset.resetField || key + 'Prompt');
   if (!settingsDefaults[key] || field.value === settingsDefaults[key]) return;
   field.value = settingsDefaults[key];
   setSettingsDirty(true);

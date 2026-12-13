@@ -347,6 +347,16 @@
             <div class="label-row"><label for="summaryPrompt">Full-text summary</label><button type="button" class="link-button" data-reset-prompt="summary">Reset to default</button></div>
             <textarea id="summaryPrompt" class="mono" rows="6"></textarea>
           </div>
+          <div class="setting">
+            <div class="label-row"><label for="reviewPrompt">Tag-Prüfung</label><button type="button" class="link-button" data-reset-prompt="review" data-reset-field="reviewPrompt" data-ui="promptResetButton">Standard wiederherstellen</button></div>
+            <textarea id="reviewPrompt" class="mono" rows="10"></textarea>
+            <p class="setting-hint" data-ui="reviewPromptHint">Platzhalter: {tags} wird durch die Liste der Tags mit Anzahl der Dokumente ersetzt. Das Format TAG | KEEP oder DROP | Begründung muss erhalten bleiben. Leer lassen = eingebauter Standard.</p>
+          </div>
+          <div class="setting">
+            <div class="label-row"><label for="claudeMetadataPrompt">Metadata extraction (Volltext)</label><button type="button" class="link-button" data-reset-prompt="claude_metadata" data-reset-field="claudeMetadataPrompt" data-ui="promptResetButton">Standard wiederherstellen</button></div>
+            <textarea id="claudeMetadataPrompt" class="mono" rows="14"></textarea>
+            <p class="setting-hint" data-ui="claudeMetadataPromptHint">Platzhalter: {vocabulary} = erlaubte Kategorien und Tags, {min_tags} und {max_tags} = Anzahl Tags, {summary_max} = maximale Länge der Zusammenfassung, {text} = Dokumenttext. Fehlt ein Platzhalter, wird sein Inhalt ans Ende angehängt. Leer lassen = eingebauter Standard.</p>
+          </div>
         </div>
       </section>
       <section class="settings-pane" data-pane="tags" hidden>

@@ -272,6 +272,11 @@ def parse_classification_version(value, default=1):
     try: return max(1, int(value))
     except (TypeError, ValueError): return default
 
+def claude_cfg():
+    """Claude settings from the environment plus the Haiku prompt texts stored in Settings (empty = built-in default)."""
+    prompts = read_settings()["prompts"]
+    return {**llm_claude.settings_from_env(), "metadata_prompt": prompts["claude_metadata"], "review_prompt": prompts["review"]}
+
 def read_settings():
     try:
         data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
@@ -283,6 +288,9 @@ def read_settings():
     # those company/city values into unrelated documents.
     if metadata_prompt == LEGACY_METADATA_PROMPT:
         metadata_prompt = DEFAULT_METADATA_PROMPT
+    # Haiku prompts: an empty stored text means the built-in German default.
+    claude_metadata_prompt = llm_claude.metadata_template(prompts.get("claude_metadata"))
+    review_prompt = llm_claude.review_template(prompts.get("review"))
     times = [value for value in schedule.get("daily_times", []) if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(value))]
     aliases = {slugify(key): slugify(value) for key, value in (data.get("tag_aliases") or {}).items() if slugify(key) and slugify(value) and slugify(key) != slugify(value)}
     raw_general = data.get("general")
@@ -294,7 +302,7 @@ def read_settings():
     share_url = str(external_api.get("smb_share_url") or "").strip().rstrip("/")
     favorite_tags = list(dict.fromkeys(canonical_tag(slugify(tag), aliases) for tag in tag_values(data.get("favorite_tags", [])) if slugify(tag) != "document"))
     recent_tags = list(dict.fromkeys(canonical_tag(slugify(tag), aliases) for tag in tag_values(data.get("recent_tags", [])) if slugify(tag) != "document"))[:MAX_RECENT_TAGS]
-    return {"ignored_tags": sorted(set(tag_values(data.get("ignored_tags", []))),), "favorite_tags": favorite_tags, "recent_tags": recent_tags, "tag_aliases": aliases, "categories": categories, "rules": rules, "external_api": {"port": PORT, "token_configured": bool(EXTERNAL_API_TOKEN), "smb_share_url": share_url}, "general": general, "general_configured": general_is_configured(raw_general), "general_locked": general_locked_fields(), "classification_version": parse_classification_version(data.get("classification_version")), "prompts": {"metadata": metadata_prompt, "summary": str(prompts.get("summary") or DEFAULT_SUMMARY_PROMPT)}, "schedule": {"mode": "daily" if schedule.get("mode") == "daily" else "interval", "interval_minutes": max(1, min(10080, int(schedule.get("interval_minutes", max(1, POLL_SECONDS // 60)) or 1))), "daily_times": sorted(set(times))}}
+    return {"ignored_tags": sorted(set(tag_values(data.get("ignored_tags", []))),), "favorite_tags": favorite_tags, "recent_tags": recent_tags, "tag_aliases": aliases, "categories": categories, "rules": rules, "external_api": {"port": PORT, "token_configured": bool(EXTERNAL_API_TOKEN), "smb_share_url": share_url}, "general": general, "general_configured": general_is_configured(raw_general), "general_locked": general_locked_fields(), "classification_version": parse_classification_version(data.get("classification_version")), "prompts": {"metadata": metadata_prompt, "summary": str(prompts.get("summary") or DEFAULT_SUMMARY_PROMPT), "claude_metadata": claude_metadata_prompt, "review": review_prompt},"schedule": {"mode": "daily" if schedule.get("mode") == "daily" else "interval", "interval_minutes": max(1, min(10080, int(schedule.get("interval_minutes", max(1, POLL_SECONDS // 60)) or 1))), "daily_times": sorted(set(times))}}
 
 MAX_RECENT_TAGS = 12
 
@@ -875,7 +883,7 @@ def claude_extract(text, path=None, ocr_clipped=False, runner=None):
     Input: the top half of page 1 from the text layer if present, otherwise the (cached) OCR `text`. `ocr_clipped` says that
     `text` already is only a top region of page 1. Pages of cached OCR text are separated by form feeds.
     """
-    cfg = llm_claude.settings_from_env()
+    cfg = claude_cfg()
     try:
         vocab = llm_claude.load_vocabulary(cfg["vocab_path"])
         pages, clipped = text.split("\f") if "\f" in text else [text], ocr_clipped
@@ -2245,6 +2253,11 @@ def settings():
         if isinstance(prompts, dict):
             for key in ("metadata", "summary"):
                 if key in prompts: current["prompts"][key] = str(prompts[key]).strip() or (DEFAULT_METADATA_PROMPT if key == "metadata" else DEFAULT_SUMMARY_PROMPT)
+            # Haiku prompts: stored empty when unchanged or blank, so the built-in German default applies.
+            for key, default in (("claude_metadata", llm_claude.DEFAULT_METADATA_PROMPT), ("review", llm_claude.DEFAULT_REVIEW_PROMPT)):
+                if key in prompts:
+                    text = str(prompts[key] or "").strip()
+                    current["prompts"][key] = "" if text in ("", default) else text
         schedule = payload.get("schedule", {})
         if isinstance(schedule, dict):
             current["schedule"]["mode"] = "daily" if schedule.get("mode") == "daily" else "interval"
@@ -2254,7 +2267,7 @@ def settings():
             if isinstance(values, str): values = re.split(r"[\s,]+", values)
             if isinstance(values, list): current["schedule"]["daily_times"] = sorted(set(value for value in values if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(value))))
         write_settings(current); STATUS_CACHE["payload"] = None
-    return jsonify({**read_settings(), "prompt_defaults": {"metadata": DEFAULT_METADATA_PROMPT, "summary": DEFAULT_SUMMARY_PROMPT}})
+    return jsonify({**read_settings(), "prompt_defaults": {"metadata": DEFAULT_METADATA_PROMPT, "summary": DEFAULT_SUMMARY_PROMPT, "claude_metadata": llm_claude.DEFAULT_METADATA_PROMPT, "review": llm_claude.DEFAULT_REVIEW_PROMPT}})
 
 @app.get("/api/settings/diagnostics")
 def settings_diagnostics():
@@ -2315,7 +2328,7 @@ def tag_review_info():
 def tag_review_run():
     """Claude suggests KEEP or DROP for every tag. Review only: nothing is changed (see /api/tags/review/apply)."""
     if (request.get_json(silent=True) or {}).get("confirm") is not True: return jsonify({"message": "Confirmation required.", "budget": claude_status()}), 400
-    cfg = llm_claude.settings_from_env()
+    cfg = claude_cfg()
     if not shutil.which(cfg["bin"]): return jsonify({"message": "Claude CLI not found (CLAUDE_BIN)."}), 503
     counts = tag_counts()
     try:
@@ -2360,7 +2373,7 @@ def reclassify_filters(source):
 
 def reclassify_estimate_payload(count):
     try:
-        estimate = llm_claude.estimate_cost(count)
+        estimate = llm_claude.estimate_cost(count, claude_cfg())
         estimate["eur"] = round(estimate["usd"] * float(os.environ.get("CLAUDE_USD_TO_EUR", claude_budget.DEFAULT_USD_PER_EUR)), 4)
     except Exception as exc:
         log.warning("Cost estimate failed: %s", exc); estimate = {"documents": count, "usd": None, "eur": None, "input_tokens": None, "output_tokens": None, "model": ""}
