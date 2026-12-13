@@ -10,11 +10,21 @@ Der systemd-Dienst `doggs.service` läuft **nicht** aus diesem Projektordner, so
 
 **Folge:** Ein `git commit` und `git push` in diesem Ordner ändern den laufenden Dienst nicht. Ein Neustart von `doggs.service` lädt nur den Code aus `/opt/doggs`.
 
-## Was vor dem nächsten Deploy geklärt werden muss
+## Stand: erledigt
 
-1. Die lokalen Änderungen in `/opt/doggs` prüfen (`git -C /opt/doggs status`, `git -C /opt/doggs diff`). Ob sie gewollt sind oder verworfen werden dürfen, entscheidet der Nutzer.
-2. Danach `/opt/doggs` auf den Projektstand bringen, also auf `origin/main`. Erst dann ist ein Neustart ausreichend.
-3. Ziel: `/opt/doggs` ist ein reiner Checkout von `origin/main` ohne lokale Änderungen. Änderungen werden nur im Projektordner gemacht, committet und gepusht.
+- Die 32 lokalen Änderungen in `/opt/doggs` wurden gesichert nach `/home/nicky/doggs-opt-backup-20261213/` (Patch, Dateiliste, Kopie ohne `.venv`). Danach wurde `/opt/doggs` mit `git reset --hard origin/main` auf den Projektstand gebracht.
+- `plan.md` (alte Konzeptdatei, im Repo bereits gelöscht) wurde aus `/opt/doggs` entfernt. Sie liegt im Backup.
+- `static/vendor/tabler` liegt weiterhin in `/opt/doggs`. Es ist nicht im Repo, nicht eingebunden, und hat keinen Git-Eintrag. Ob die App es braucht, ist offen.
+- Der Dienst wurde am 2026-12-13 um 11:40 UTC neu gestartet und läuft.
+
+## Regel für künftige Änderungen
+
+`/opt/doggs` darf keine lokalen Änderungen haben. Änderungen werden nur im Projektordner gemacht:
+
+1. Im Projektordner ändern, Tests laufen lassen (`.venv/bin/python -m unittest discover -s tests`).
+2. `git commit` und `git push origin main`.
+3. In `/opt/doggs` `git pull --ff-only` (nur wenn `git status` sauber ist).
+4. `sudo systemctl restart doggs`.
 
 ## Ablauf nach einer Änderung (Ziel-Zustand)
 
