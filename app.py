@@ -1653,7 +1653,6 @@ def api_index():
     categories = set(filter(None, request.args.get("categories", "").split(",")))
     types = set(filter(None, request.args.get("types", "").lower().split(",")))
     duplicates = request.args.get("duplicates") == "1"
-    extraction = request.args.get("extraction", "").lower()  # "new" / "old": filter by extraction marker; anything else = all
     missing_ocr = request.args.get("missing_ocr") == "1"  # only documents without stored OCR text
     stale = request.args.get("stale") == "1"  # only documents classified with an older classification version
     demo = request.args.get("demo") == "true"
@@ -1684,7 +1683,6 @@ def api_index():
     duplicate_hashes = {value for value, count in Counter(row.get("file_hash") for row in rows if row.get("file_hash")).items() if count > 1}
     files = []
     year_counts, category_counts, type_counts, tag_counts = Counter(), Counter(), Counter(), Counter()
-    extraction_counts = Counter()
     for row in search_rows(rows, query):
         if duplicates and row.get("file_hash") not in duplicate_hashes: continue
         if missing_ocr and (row.get("ocr_text") or "").strip(): continue
@@ -1692,10 +1690,6 @@ def api_index():
         document_type = Path(row.get("stored_path", row.get("original_name", ""))).suffix.lower().removeprefix(".") or "unknown"
         tags = row_tags(row, settings)
         if tokens and not tokens.issubset(tags): continue
-        is_new = extraction_is_current(row)
-        if row.get("location") == "archive" and not row.get("is_duplicate") and (not years or row.get("year") in years) and (not categories or row.get("category") in categories) and (not types or document_type in types):
-            extraction_counts["new" if is_new else "old"] += 1
-        if extraction in ("new", "old") and is_new != (extraction == "new"): continue
         year_matches = not years or row.get("year") in years
         category_matches = not categories or row.get("category") in categories
         type_matches = not types or document_type in types
@@ -1728,7 +1722,6 @@ def api_index():
         "categories": [{"value": value, "count": category_counts[value], "selected": value in categories} for value in category_values],
         "types": [{"value": value, "count": count, "selected": value in types} for value, count in sorted(type_counts.items())],
         "tags": [{"value": value, "count": count, "selected": value in tokens} for value, count in tag_counts.most_common(MAX_TOKEN_FACETS)],
-        "extraction_counts": {"new": extraction_counts["new"], "old": extraction_counts["old"], "method": current_extraction_method()},
         "duplicates_count": len(duplicate_hashes),
         "stale_count": sum(1 for row in rows if row.get("location") == "archive" and not row.get("is_duplicate") and classification_is_stale(row, current_version)),
         "classification_version": current_version,

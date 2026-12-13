@@ -297,14 +297,17 @@ class BrowsingTests(unittest.TestCase):
     def test_extraction_mark_and_filter_markup(self):
         html = self.client.get("/").get_data(as_text=True)
         sidebar = html[html.index('id="sidebar"'):html.index('class="sidebar-scrim"')]
-        for text in ('id="extractionFilter"', 'data-extraction="new"', 'data-extraction="old"', "Extraction"):
-            self.assertIn(text, sidebar)
+        for text in ('id="extractionFilter"', 'data-extraction=', 'id="extractionLabel"', "Extraction"):
+            self.assertNotIn(text, sidebar)
+        self.assertIn('id="stale"', sidebar)  # the Stale classification toggle is the only classification-state control
         self.assertIn('id="extractionStatus"', html[html.index('<footer class="statusbar">'):])
         js = self.client.get("/static/js/app.js").get_data(as_text=True)
         css = self.client.get("/static/css/app.css").get_data(as_text=True)
-        self.assertIn("p.set('extraction', state.extraction)", js)
+        self.assertIn("if (state.stale) p.set('stale', '1');", js)  # sent by browseParams and syncUrl
+        for text in ("state.extraction", "extractionFilter", "applyExtractionFilter", "data-extraction"): self.assertNotIn(text, js)
+        self.assertNotIn(".extraction-filter", css)
         self.assertIn("'Backlog: ' + backlog", js)  # footer shows the backlog instead of the selection's new/old counts
-        # The rows carry no extraction mark any more (no trailing "new/old" label); the sidebar filter and footer count remain.
+        # The rows carry no extraction mark any more (no trailing "new/old" label); the footer status remains.
         self.assertNotIn("ext-mark", js); self.assertNotIn(".ext-mark", css)
 
     def test_extraction_columns_default_old_and_old_csv_loads(self):
@@ -317,7 +320,7 @@ class BrowsingTests(unittest.TestCase):
         self.assertEqual((row["extraction_method"], row["extracted_at"]), ("", ""))
         data = self.client.get("/api/index").json
         self.assertEqual(data["files"][0]["extraction_status"], "old")
-        self.assertEqual(data["extraction_counts"]["old"], 1)
+        self.assertNotIn("extraction_counts", data)
 
     def test_classification_version_setting_stale_filter_and_marking(self):
         self.assertEqual(self.client.get("/api/settings").json["classification_version"], 1)
@@ -334,7 +337,7 @@ class BrowsingTests(unittest.TestCase):
         classified = self.doggs.mark_extraction({}, "claude-haiku-4-5"); self.assertEqual(classified["classification_version"], "3")
         scanned = self.doggs.mark_extraction({"classification_version": "2"}, "heuristic"); self.assertEqual(scanned["classification_version"], "2")
 
-    def test_extraction_filter_and_counts(self):
+    def test_extraction_status_per_document_without_filter(self):
         method = self.doggs.current_extraction_method()
         self.doggs.write_rows([
             self.row("n1", extraction_method=method, extracted_at="2026-12-12T10:00:00+01:00"),
@@ -343,18 +346,15 @@ class BrowsingTests(unittest.TestCase):
             self.row("o2"),
         ])
         ids = lambda query: {row["id"] for row in self.client.get("/api/index" + query).json["files"]}
+        # The extraction control is gone: the old parameter no longer filters the list.
         self.assertEqual(ids(""), {"n1", "n2", "o1", "o2"})
-        self.assertEqual(ids("?extraction=new"), {"n1", "n2"})
-        self.assertEqual(ids("?extraction=old"), {"o1", "o2"})
-        self.assertEqual(ids("?extraction=bogus"), {"n1", "n2", "o1", "o2"})
-        self.assertEqual(ids("?extraction=new&years=2025"), {"n1"})
+        self.assertEqual(ids("?extraction=new"), {"n1", "n2", "o1", "o2"})
+        self.assertEqual(ids("?extraction=old&years=2025"), {"n1", "o1", "o2"})
         everything = self.client.get("/api/index").json
-        self.assertEqual({key: everything["extraction_counts"][key] for key in ("new", "old")}, {"new": 2, "old": 2})
-        # The counts describe the selection (other filters) and stay put when the extraction filter is on.
-        self.assertEqual(self.client.get("/api/index?extraction=old&years=2025").json["extraction_counts"]["new"], 1)
+        self.assertNotIn("extraction_counts", everything)
         self.assertEqual({row["id"]: row["extraction_status"] for row in everything["files"]}, {"n1": "new", "n2": "new", "o1": "old", "o2": "old"})
         with patch.object(self.doggs, "CLASSIFY_BACKEND", "heuristic"):  # method changed: Claude rows become old, heuristic rows new
-            self.assertEqual(ids("?extraction=new"), {"o1"})
+            self.assertEqual({row["id"]: row["extraction_status"] for row in self.client.get("/api/index").json["files"]}["n1"], "old")
 
     def test_mark_extraction_sets_method_and_timezone_timestamp(self):
         from datetime import datetime

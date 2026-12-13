@@ -1,4 +1,4 @@
-const state = { q: '', years: new Set(), categories: new Set(), types: new Set(), tags: new Set(), duplicates: false, missingOcr: false, stale: false, extraction: '', demo: false, selected: null, requestedDocument: '', preview: false };
+const state = { q: '', years: new Set(), categories: new Set(), types: new Set(), tags: new Set(), duplicates: false, missingOcr: false, stale: false, demo: false, selected: null, requestedDocument: '', preview: false };
 let files = [], timer, availableYears = [], availableCategories = [], visibleTags = [], favoriteTags = [], recentTags = [], tagAliases = {}, activeSettingsTab = 'storage';
 // Ctrl/Shift-click builds a multi-selection that can be dragged onto a category or tag; `dragging` pauses background refreshes.
 const multi = new Set(), DRAG_TYPE = 'application/x-doggs-documents';
@@ -34,14 +34,14 @@ async function restoreSelection() {
 }
 
 function saveFilters() {
-  const f = { q: state.q, years: [...state.years], categories: [...state.categories], types: [...state.types], tags: [...state.tags], duplicates: state.duplicates, missingOcr: state.missingOcr, stale: state.stale, extraction: state.extraction, tagSearch: $('tagSearch').value };
-  const empty = !f.q && !f.years.length && !f.categories.length && !f.types.length && !f.tags.length && !f.duplicates && !f.missingOcr && !f.stale && !f.extraction && !f.tagSearch.trim();
+  const f = { q: state.q, years: [...state.years], categories: [...state.categories], types: [...state.types], tags: [...state.tags], duplicates: state.duplicates, missingOcr: state.missingOcr, stale: state.stale, tagSearch: $('tagSearch').value };
+  const empty = !f.q && !f.years.length && !f.categories.length && !f.types.length && !f.tags.length && !f.duplicates && !f.missingOcr && !f.stale && !f.tagSearch.trim();
   if (empty) store.remove(FILTERS_KEY); else store.set(FILTERS_KEY, JSON.stringify(f));
 }
 // On a bare URL, rebuild the filters and the open document from storage; a URL with parameters always wins.
 function hydrateUrlFromStorage() {
   const p = new URLSearchParams(location.search);
-  const keys = ['q', 'years', 'categories', 'types', 'tags', 'duplicates', 'missing_ocr', 'stale', 'extraction'];
+  const keys = ['q', 'years', 'categories', 'types', 'tags', 'duplicates', 'missing_ocr', 'stale'];
   if (!keys.some(k => p.has(k))) {
     try {
       const f = JSON.parse(store.get(FILTERS_KEY) || 'null');
@@ -52,7 +52,6 @@ function hydrateUrlFromStorage() {
         if (f.duplicates === true) p.set('duplicates', '1');
         if (f.missingOcr === true) p.set('missing_ocr', '1');
         if (f.stale === true) p.set('stale', '1');
-        if (['new', 'old'].includes(f.extraction)) p.set('extraction', f.extraction);
         if (typeof f.tagSearch === 'string') $('tagSearch').value = f.tagSearch;
       }
     } catch {}
@@ -112,7 +111,6 @@ function syncUrl(push = false) {
   if (state.duplicates) p.set('duplicates', '1');
   if (state.missingOcr) p.set('missing_ocr', '1');
   if (state.stale) p.set('stale', '1');
-  if (state.extraction) p.set('extraction', state.extraction);
   if (state.demo) p.set('demo', 'true');
   const documentId = state.selected?.id || state.requestedDocument;
   if (documentId) p.set('document', documentId);
@@ -133,7 +131,6 @@ function restoreUrlState() {
   state.duplicates = p.get('duplicates') === '1';
   state.missingOcr = p.get('missing_ocr') === '1';
   state.stale = p.get('stale') === '1';
-  state.extraction = ['new', 'old'].includes(p.get('extraction')) ? p.get('extraction') : '';
   state.demo = p.get('demo') === 'true';
   state.selected = null;
   state.requestedDocument = p.get('document') || '';
@@ -144,7 +141,6 @@ function restoreUrlState() {
   $('duplicates').checked = state.duplicates;
   $('missingOcr').checked = state.missingOcr;
   $('stale').checked = state.stale;
-  applyExtractionFilter();
   $('cleanDuplicatesButton').hidden = !state.duplicates;
   const settings = p.get('settings') === '1';
   activeSettingsTab = settingsTabName(p.get('settings-tab'));
@@ -165,7 +161,6 @@ function browseParams() {
   if (state.duplicates) p.set('duplicates', '1');
   if (state.missingOcr) p.set('missing_ocr', '1');
   if (state.stale) p.set('stale', '1');
-  if (state.extraction) p.set('extraction', state.extraction);
   if (state.demo) p.set('demo', 'true');
   p.set('limit', PAGE_SIZE);
   return p;
@@ -1606,16 +1601,11 @@ function applyDensity(value) {
 }
 document.querySelectorAll('.density-switch [data-density]').forEach(b => b.onclick = () => { store.set(DENSITY_KEY, b.dataset.density); applyDensity(b.dataset.density) });
 applyDensity(store.get(DENSITY_KEY));
-function applyExtractionFilter() {
-  document.querySelectorAll('#extractionFilter [data-extraction]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.extraction === state.extraction)));
-}
-document.querySelectorAll('#extractionFilter [data-extraction]').forEach(b => b.onclick = () => { state.extraction = b.dataset.extraction; applyExtractionFilter(); syncUrl(true); refresh() });
 $('missingOcr').onchange = e => { state.missingOcr = e.target.checked; syncUrl(true); refresh() };
 $('stale').onchange = e => { state.stale = e.target.checked; syncUrl(true); refresh() };
 $('duplicates').onchange = e => { state.duplicates = e.target.checked; $('cleanDuplicatesButton').hidden = !state.duplicates; syncUrl(true); refresh() };
 $('resetFilters').onclick = () => {
-  state.q = ''; state.years = new Set(); state.categories = new Set(); state.types = new Set(); state.tags = new Set(); state.duplicates = false; state.missingOcr = false; state.stale = false; state.extraction = '';
-  applyExtractionFilter();
+  state.q = ''; state.years = new Set(); state.categories = new Set(); state.types = new Set(); state.tags = new Set(); state.duplicates = false; state.missingOcr = false; state.stale = false;
   $('query').value = ''; $('duplicates').checked = false; $('missingOcr').checked = false; $('stale').checked = false; $('tagSearch').value = ''; $('cleanDuplicatesButton').hidden = true;
   // Reset forgets the stored selection and filters too, so they do not return after a reload.
   multi.clear(); store.remove(SELECTION_KEY); store.remove(FILTERS_KEY);

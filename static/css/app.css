@@ -604,11 +604,9 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
 .footer-bar .status-pipeline #pipelineCount { display: block; overflow: hidden; text-overflow: ellipsis; }
 
 
-/* Density switch (header) and extraction filter (sidebar) reuse the segmented control. */
+/* Density switch (header) reuses the segmented control. */
 .density-switch { margin-right: 6px; }
 .density-switch button { padding: 0 8px; }
-.extraction-filter { display: flex; margin: 0; }
-.extraction-filter button { flex: 1; }
 .topbar { gap: 8px; }
 .topbar-actions { gap: 4px; }
 @media (max-width: 1100px) { .topbar .result-count, .topbar .search kbd { display: none; } }
