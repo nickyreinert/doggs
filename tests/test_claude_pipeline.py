@@ -145,6 +145,24 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(0, self.doggs.process_llm_queue(NIGHT))  # nothing left; no second call
         self.assertEqual(1, len(self.calls))
 
+    def test_processing_list_shows_current_queued_document_first_without_duplicate(self):
+        self.at(DAY)
+        self.doggs.process_file(self.text_pdf("a.pdf")); self.doggs.process_file(self.text_pdf("b.pdf", text=LONG_TEXT + " zweites Dokument"))
+        expected = [str(self.doggs.file_path_for_row(row)) for row in self.rows() if row["llm_status"] == "pending_llm"]
+        self.assertEqual(2, len(expected))
+        snapshots = []
+        client = self.doggs.app.test_client()
+        def capture(prompt, cfg):
+            snapshots.append(client.get("/api/status").get_json()["pipeline"]["backlog"]); return ANSWER
+        with patch.object(self.doggs.llm_claude, "run_cli", side_effect=capture):
+            self.assertEqual(2, self.doggs.process_llm_queue(NIGHT))  # snapshot taken during the first call; both documents then run
+        backlog = snapshots[0]
+        paths = [item["path"] for item in backlog]
+        self.assertEqual(len(paths), len(set(paths)))  # no document listed twice
+        self.assertEqual(expected, paths)  # current item first, then the rest of the queue in order
+        self.assertEqual(("wird klassifiziert", "wartet auf Klassifikation"), (backlog[0]["state"], backlog[1]["state"]))
+        self.assertEqual(("", ""), (self.doggs.PIPELINE_STATE["processing_path"], self.doggs.PIPELINE_STATE["processing"]))  # cleared after the call
+
     def test_cli_failure_marks_llm_failed_and_is_not_retried(self):
         self.at(NIGHT)
         with patch.object(self.doggs.llm_claude, "run_cli", side_effect=self.doggs.llm_claude.ClaudeError("boom")):

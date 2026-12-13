@@ -1066,11 +1066,20 @@ def process_llm_queue(now=None, extractor=None, run_id=None):
         with claude_usage.run(CLAUDE_USAGE_PATH, "queue", run_id, now=current_time()):
             for row in [row for row in read_rows() if row.get("llm_status") == LLM_PENDING and row.get("location") == "archive" and not row.get("is_duplicate")]:
                 if PIPELINE_STATE["paused"] or (CLASSIFY_BACKEND == "claude" and not claude_status(now)["automatic_allowed"]): break
+                # Report the document being classified like the inbox pipeline does (Processing list, first row). Only when no
+                # other file is being processed, so this never overwrites another worker's state; cleared again below.
+                path = str(file_path_for_row(row)); reporting = not PIPELINE_STATE["processing"]
+                if reporting:
+                    PIPELINE_STATE.update(processing=Path(row.get("stored_path", "")).name, processing_path=path, step="wird klassifiziert")
+                    STATUS_CACHE["payload"] = None
                 try:
                     if not reclassify_one(row["id"], extractor, automatic=True): done += 1
                 except Exception:
                     log.exception("Queued classification failed for %s", row.get("id"))
                     mutate_row(row["id"], lambda item: item.update(llm_status=LLM_FAILED))
+                finally:
+                    if reporting and PIPELINE_STATE.get("processing_path") == path:
+                        PIPELINE_STATE.update(processing="", processing_path="", step=""); STATUS_CACHE["payload"] = None
         if done: STATUS_CACHE["payload"] = None
     finally: QUEUE_LOCK.release()
     return done
