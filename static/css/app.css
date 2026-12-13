@@ -626,3 +626,6 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
 .tag-review-row { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
 .tag-review-row .meta { flex: 1; }
 .tag-review-drop { font-weight: 600; }
+.tag-review-bulk { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.tag-review-group { margin-top: 8px; }
+.tag-review-group .button { width: auto; }

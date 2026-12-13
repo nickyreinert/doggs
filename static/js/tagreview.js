@@ -4,9 +4,24 @@
   const headers = { 'Content-Type': 'application/json' };
   const st = { entries: [], confirming: false, busy: false };
   const checked = () => [...document.querySelectorAll('#tagReviewList input:checked')].map(i => i.value);
+  const allBoxes = () => [...document.querySelectorAll('#tagReviewList input')];
+  const groups = [];  // {label, boxes, button}: one per verdict + reason, rendered as a header above its rows
+
+  function setBoxes(boxes, on) {
+    for (const b of boxes) b.checked = on;
+    st.confirming = false; renderApply();
+  }
+
+  function renderGroups() {
+    for (const g of groups) {
+      const all = g.boxes.every(b => b.checked);
+      g.button.textContent = uiText(all ? 'trGroupClear' : 'trGroupSelect', { label: g.label, n: g.boxes.length });
+    }
+  }
 
   function renderApply() {
     const n = checked().length, run = el('tagReviewRun'), confirm = el('tagReviewConfirmText');
+    renderGroups();
     if (!st.entries.length) return;
     run.disabled = !n || st.busy;
     run.textContent = uiText(st.confirming ? 'trApplyConfirmButton' : 'trApply', { n });
@@ -16,15 +31,30 @@
 
   function showEntries() {
     const list = el('tagReviewList'), drop = st.entries.filter(e => e.verdict === 'DROP');
-    list.textContent = '';
+    const byReason = new Map();
     for (const e of [...drop, ...st.entries.filter(e => e.verdict !== 'DROP')]) {
-      const row = document.createElement('label'), box = document.createElement('input'), name = document.createElement('span'), why = document.createElement('span');
-      row.className = 'tag-review-row'; box.type = 'checkbox'; box.value = e.tag; box.checked = false;  // nothing preselected
-      box.onchange = () => { st.confirming = false; renderApply(); };
-      name.textContent = `${e.tag} (${e.count})`; name.className = e.verdict === 'DROP' ? 'tag-review-drop' : '';
-      why.className = 'meta'; why.textContent = `${e.verdict}: ${e.reason}`;
-      row.append(box, name, why); list.append(row);
+      const reason = (e.reason || '').trim() || 'no reason given', label = `${e.verdict}: ${reason}`, key = label.toLowerCase();
+      if (!byReason.has(key)) byReason.set(key, { label, entries: [] });
+      byReason.get(key).entries.push(e);
     }
+    list.textContent = ''; groups.length = 0;
+    for (const g of byReason.values()) {
+      const header = document.createElement('div'), button = document.createElement('button');
+      button.type = 'button'; button.className = 'button small';
+      button.onclick = () => setBoxes(g.boxes, !g.boxes.every(b => b.checked));
+      header.className = 'tag-review-group'; header.append(button); list.append(header);
+      g.button = button; g.boxes = [];
+      for (const e of g.entries) {
+        const row = document.createElement('label'), box = document.createElement('input'), name = document.createElement('span'), why = document.createElement('span');
+        row.className = 'tag-review-row'; box.type = 'checkbox'; box.value = e.tag; box.checked = false;  // nothing preselected
+        box.onchange = () => { st.confirming = false; renderApply(); };
+        name.textContent = `${e.tag} (${e.count})`; name.className = e.verdict === 'DROP' ? 'tag-review-drop' : '';
+        why.className = 'meta'; why.textContent = `${e.verdict}: ${e.reason}`;
+        row.append(box, name, why); list.append(row); g.boxes.push(box);
+      }
+      groups.push(g);
+    }
+    el('tagReviewBulk').hidden = false;
     el('tagReviewSummary').textContent = uiText('trResult', { drop: drop.length, keep: st.entries.length - drop.length });
     st.confirming = false; renderApply();
   }
@@ -32,6 +62,7 @@
   async function open() {
     Object.assign(st, { entries: [], confirming: false, busy: false });
     el('tagReviewList').textContent = ''; el('tagReviewProgress').textContent = ''; el('tagReviewConfirmText').hidden = true;
+    el('tagReviewBulk').hidden = true; groups.length = 0;
     el('tagReviewRun').textContent = uiText('trStart'); el('tagReviewRun').disabled = true;
     el('tagReviewDialog').showModal();
     try {
@@ -66,6 +97,8 @@
 
   el('tagReviewButton').onclick = open;
   el('tagReviewRun').onclick = run;
+  el('tagReviewSelectAll').onclick = () => setBoxes(allBoxes(), true);
+  el('tagReviewSelectNone').onclick = () => setBoxes(allBoxes(), false);
   el('tagReviewCancel').onclick = () => { if (st.confirming) { st.confirming = false; renderApply(); } else el('tagReviewDialog').close(); };
   el('tagReviewClose').onclick = () => el('tagReviewDialog').close();
 })();

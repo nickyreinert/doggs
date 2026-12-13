@@ -31,5 +31,22 @@ class ParseReview(unittest.TestCase):
         self.assertEqual(len(out), 250)
 
 
+class BulkControlsWiring(unittest.TestCase):
+    """The grouping runs in static/js/tagreview.js (no Node in the test environment); check the ids and strings it relies on."""
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_template_has_bulk_controls_used_by_script(self):
+        html = (self.ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        js = (self.ROOT / "static" / "js" / "tagreview.js").read_text(encoding="utf-8")
+        for element_id in ("tagReviewBulk", "tagReviewSelectAll", "tagReviewSelectNone", "tagReviewList"):
+            self.assertIn(f'id="{element_id}"', html)
+            self.assertIn(element_id, js)
+
+    def test_group_strings_exist(self):
+        i18n = (self.ROOT / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
+        for key in ("trGroupSelect", "trGroupClear", "trApply"):
+            self.assertIn(f"{key}:", i18n)
+
+
 if __name__ == "__main__":
     unittest.main()
