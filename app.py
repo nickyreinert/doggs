@@ -139,6 +139,9 @@ RECLASSIFY_STATE = {"state": "idle", "current": 0, "total": 0, "ok": 0, "failed"
 RECLASSIFY_WORKER = None  # the thread working through the manual queue; "running" counts only while this thread is alive
 MANUAL_QUEUE = []  # manual requests in order: {"id", "name", "path", "state": waiting|running|failed|unsupported}; classified documents leave it
 MANUAL_QUEUE_LOCK = threading.Lock()
+PIPELINE_HISTORY = []  # finished, failed and unsupported documents for the footer table, newest last; in memory, cleared on restart
+PIPELINE_HISTORY_MAX = 200
+HISTORY_LOCK = threading.Lock()  # innermost lock: may be taken while MANUAL_QUEUE_LOCK is held
 TEXT_LAYER_CACHE = {}  # (path, size, mtime) -> bool: the file has text without OCR; keeps status polls cheap
 
 def reclassify_running():
@@ -1111,6 +1114,8 @@ def enqueue_manual(row_ids, rows_by_id, extractor=None, start=True):
             added.append({"id": row_id, "name": Path(row["stored_path"]).name if row else row_id,
                           "path": str(file_path_for_row(row)) if row else "", "state": "waiting" if supported or row is None else "unsupported"})
         MANUAL_QUEUE.extend(added)
+        for item in added:
+            if item["state"] == "unsupported": record_history(item["name"], item["path"], "nicht unterstützt", item["id"], "manual")
         RECLASSIFY_STATE["total"] += sum(1 for item in added if item["state"] == "waiting")
         if start and not appending:
             RECLASSIFY_WORKER = threading.Thread(target=process_manual_queue, args=(extractor,), daemon=True)
@@ -1146,9 +1151,11 @@ def process_manual_queue(extractor=None):
                     if RECLASSIFY_WORKER is not me: return
                     if reason:
                         item["state"] = "failed"; RECLASSIFY_STATE["failed"].append({"id": item["id"], "reason": reason})
+                        record_history(item["name"], item["path"], "Fehler", item["id"], "manual", reason)
                     else:
                         MANUAL_QUEUE[:] = [entry for entry in MANUAL_QUEUE if entry is not item]  # classified: leaves the list
                         RECLASSIFY_STATE["ok"] += 1
+                        record_history(item["name"], item["path"], "erledigt", item["id"], "manual")
                     RECLASSIFY_STATE["done"].append("fehlgeschlagen" if reason else "fertig")
                     RECLASSIFY_STATE["current"] += 1; RECLASSIFY_STATE["phase"] = ""
                 STATUS_CACHE["payload"] = None
@@ -1276,6 +1283,7 @@ def process_file(path, adopt=False):
         rows.append({**row, "stored_path": destination.relative_to(ARCHIVE_DIR).as_posix()})
         write_rows(rows)
     log.info("%s %s", "Indexed unindexed archive file" if adopt else "Archived", destination)
+    return row["id"]
 
 def promote_orphaned_duplicates(rows):
     """Turn the oldest copy of each duplicate group whose original is gone into the new archived original."""
@@ -1521,6 +1529,12 @@ def needs_ocr(path, row=None):
     if row is not None and len(row.get("ocr_text", "").strip()) >= 20: return False
     return not has_text_layer(path)
 
+def record_history(name, path, status, row_id="", list_name="automatic", stage=""):
+    """Append a finished, failed or unsupported document to the footer table's history (bounded, newest last)."""
+    with HISTORY_LOCK:
+        PIPELINE_HISTORY.append({"id": row_id or "", "name": name, "path": str(path), "stage": stage, "list": list_name, "status": status})
+        del PIPELINE_HISTORY[:-PIPELINE_HISTORY_MAX]
+
 def manual_backlog(rows):
     """Manual list of the Processing view: the running document first, then the waiting ones in request order, then the ones
     that failed or are unsupported."""
@@ -1534,16 +1548,17 @@ def manual_backlog(rows):
         if item["state"] == "running": stage = RECLASSIFY_STATE.get("phase") or ("OCR läuft" if ocr else "wird klassifiziert")
         elif item["state"] == "waiting": stage = "wartet auf OCR" if ocr else "wartet auf Klassifizierung"
         else: stage = "fehlgeschlagen" if item["state"] == "failed" else "nicht unterstützt"
-        out.append({"name": item["name"], "path": item["path"], "stage": stage, "list": "manual"})
+        status = {"running": "manuell", "waiting": "manuell", "failed": "Fehler", "unsupported": "nicht unterstützt"}[item["state"]]
+        out.append({"id": item["id"], "name": item["name"], "path": item["path"], "stage": stage, "list": "manual", "status": status})
     return out
 
 def automatic_backlog(incoming, rows, seen):
     """Automatic list of the Processing view: the file being processed, incoming files, the re-scan queue and archive documents
     waiting for the night run. `seen` holds the paths the manual list already shows."""
     out, seen = [], set(seen)
-    def add(name, path, stage):
+    def add(name, path, stage, row_id=""):
         if path in seen: return
-        seen.add(path); out.append({"name": name, "path": path, "stage": stage, "list": "automatic"})
+        seen.add(path); out.append({"id": row_id, "name": name, "path": path, "stage": stage, "list": "automatic", "status": "automatisch"})
     if PIPELINE_STATE["processing"]:
         add(PIPELINE_STATE["processing"], PIPELINE_STATE.get("processing_path") or PIPELINE_STATE["processing"],
             "OCR läuft" if PIPELINE_STATE.get("step") == "OCR läuft" else "wird klassifiziert")
@@ -1551,13 +1566,28 @@ def automatic_backlog(incoming, rows, seen):
         add(path.name, str(path), "wartet auf OCR" if needs_ocr(path) else "wartet auf Klassifizierung")
     scan_queue, scan_paths = RESCAN_STATE.get("queue", []), RESCAN_STATE.get("queue_paths", [])
     if RESCAN_STATE["state"] in {"queued", "running"}:
+        ids_by_path = {str(file_path_for_row(row)): row["id"] for row in rows if row.get("stored_path")}  # re-scanned archive documents are clickable
         for i in range(RESCAN_STATE["current"], len(scan_queue)):
             path = scan_paths[i] if i < len(scan_paths) else scan_queue[i]
-            add(scan_queue[i], path, "OCR läuft" if i == RESCAN_STATE["current"] and RESCAN_STATE["processing"] else "wartet auf OCR")
+            add(scan_queue[i], path, "OCR läuft" if i == RESCAN_STATE["current"] and RESCAN_STATE["processing"] else "wartet auf OCR", ids_by_path.get(path, ""))
     for row in rows:
         if row.get("llm_status") == LLM_PENDING and row.get("location") == "archive" and not row.get("is_duplicate"):
-            add(Path(row.get("stored_path", "")).name, str(file_path_for_row(row)), "wartet auf Klassifizierung")
+            add(Path(row.get("stored_path", "")).name, str(file_path_for_row(row)), "wartet auf Klassifizierung", row["id"])
     return out
+
+def pipeline_table(backlog, unsupported):
+    """Rows of the footer table: the backlog (manuell, automatisch), the unsupported files, then the history newest first.
+    A path is listed once; the current state wins over the history entry for the same file."""
+    table = list(backlog)
+    for entry in unsupported:
+        path, _, reason = str(entry).partition("\t")
+        table.append({"id": "", "name": Path(path).name, "path": path, "stage": reason, "list": "unsupported", "status": "nicht unterstützt"})
+    seen = {item["path"] for item in table}
+    with HISTORY_LOCK: history = list(PIPELINE_HISTORY)
+    for item in reversed(history):
+        if item["path"] in seen: continue
+        seen.add(item["path"]); table.append(dict(item))
+    return table
 
 def safe_mtime(path):
     try: return path.stat().st_mtime
@@ -1586,11 +1616,13 @@ def scan_incoming_locked(scan_run):
             continue
         PIPELINE_STATE.update(processing=path.name, processing_path=str(path), step="")
         try:
-            process_file(path)
+            row_id = process_file(path)
             PIPELINE_STATE["processed"] += 1
+            record_history(path.name, path, "erledigt", row_id or "")
         except Exception as exc:
             PIPELINE_STATE["last_error"] = f"{path.name}: {exc}"
             log.exception("Could not process %s", path)
+            record_history(path.name, path, "Fehler", stage=str(exc))
             move_to_side_dir(path, ERROR_DIR)
         finally:
             PIPELINE_STATE.update(processing="", processing_path="", step="")
@@ -2314,6 +2346,7 @@ def api_status():
     rows = read_rows()
     manual = manual_backlog(rows)
     backlog = manual + automatic_backlog(listed, rows, {item["path"] for item in manual})
+    table = pipeline_table(backlog, unsupported)  # the footer's single table: backlog, unsupported files, history
     payload = {
         **live_status_fields(),
         "ollama_connected": connected,
@@ -2324,7 +2357,7 @@ def api_status():
         "error": error,
         "ocr_language": OCR_LANG,
         "ocr_available": all(language in ocr_languages for language in OCR_LANGS),
-        "pipeline": {"waiting": waiting, "waiting_count": len(waiting), "backlog": backlog, "schedule": read_settings()["schedule"], **PIPELINE_STATE, "unsupported": unsupported, "unsupported_count": len(unsupported)},
+        "pipeline": {"waiting": waiting, "waiting_count": len(waiting), "backlog": backlog, "table": table, "schedule": read_settings()["schedule"], **PIPELINE_STATE, "unsupported": unsupported, "unsupported_count": len(unsupported)},
         "reclassify": reclassify_snapshot(),
         "rescan": RESCAN_STATE,
     }

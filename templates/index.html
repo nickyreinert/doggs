@@ -181,11 +181,11 @@
 </div>
 <footer class="statusbar">
   <div class="footer-bar">
-    <div class="footer-status" id="footerTitle" role="button" tabindex="0" aria-expanded="false" aria-controls="pipeline" data-tip="Click to expand or collapse the processing and unsupported files (Ctrl+Space)">
+    <div class="footer-status" id="footerTitle" role="button" tabindex="0" aria-expanded="false" aria-controls="pipeline" data-tip="Click to expand or collapse the footer with the processing table (Ctrl+Space)">
       <span class="status-item" id="ollamaItem" hidden><span class="dot" id="ollamaDot"></span><span id="ollamaStatus">Search: Ollama</span></span>
       <span class="status-item" id="classifyStatus" tabindex="0"></span>
-      <button type="button" class="status-tab" id="processingTab" data-tab="processing" data-tip="Documents still in the pipeline, in two lists: Manuell (sent to classification by you) and Automatisch (inbox and archive documents for the night run). Click to show the list.">Processing: …</button>
-      <button type="button" class="status-tab" id="unsupportedTab" data-tab="unsupported" data-tip="Files the pipeline cannot read. They stay in the incoming folder until they are fixed or moved. Click to show the list.">Unsupported: …</button>
+      <span class="status-item" id="processingTab" data-tip="Documents still in the pipeline: manuell (sent to classification by you) and automatisch (waiting for the night run). The table is in the footer.">Processing: …</span>
+      <span class="status-item" id="unsupportedTab" data-tip="Files the pipeline cannot read. They stay in the incoming folder until they are fixed or moved. The table is in the footer.">Unsupported: …</span>
       <span class="status-item" id="rcStatus" role="status" aria-live="polite" hidden><span id="rcStatusText"></span></span>
     </div>
     <div class="footer-actions" id="footerActions">
@@ -199,11 +199,11 @@
     </div>
   </div>
   <div class="pipeline" id="pipeline">
-    <div class="pipeline-tabs" role="tablist">
-      <button type="button" role="tab" class="pipeline-tab" id="tabProcessing" data-tab="processing" aria-selected="true" aria-controls="pipelineList">Processing</button>
-      <button type="button" role="tab" class="pipeline-tab" id="tabUnsupported" data-tab="unsupported" aria-selected="false" aria-controls="pipelineList">Unsupported</button>
-    </div>
-    <ul class="pipeline-list" id="pipelineList"></ul>
+    <!-- Column names and status values are German by request. Rows with a document open it in the list. -->
+    <table class="pipeline-table" id="pipelineTable">
+      <thead><tr><th scope="col">Dateiname</th><th scope="col">Pfad</th><th scope="col">Status</th></tr></thead>
+      <tbody id="pipelineRows"></tbody>
+    </table>
     <div class="pipeline-error" id="pipelineError"></div>
   </div>
 </footer>

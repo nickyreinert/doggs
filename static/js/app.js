@@ -1084,8 +1084,8 @@ async function removeSelectedDocument() {
   if (nextId) syncUrl(true);
 }
 
-// Footer: title bar (search, classifier, processing and unsupported counts) and the expandable list with its Processing / Unsupported tabs.
-let pipelineTab = 'processing', pipelineRows = { processing: [], unsupported: [], error: '' };
+// Footer: title bar (search, classifier, processing and unsupported counts) and the expandable table of processing rows.
+let pipelineRows = { table: [], error: '' };
 
 async function refreshStatus() {
   try {
@@ -1117,13 +1117,11 @@ async function refreshStatus() {
       $('rcStatusText').textContent = uiText('rcProgress', { current: rc.current || 0, total: rc.total || 0, failed: rc.failed?.length || 0 });
       setTip($('rcStatus'), rc.failed?.length ? [...new Set(rc.failed.map(f => f.reason))].join('; ') : 'Re-classify progress');
     }
-    // Processing = the backlog: manual list (re-classify requests) first, then the automatic list; one row per document with its stage and full path.
-    const rows = p.backlog || [];
-    // Unsupported entries come as "path<TAB>reason" (see incoming_files in app.py).
-    const unsupported = (p.unsupported || []).map(entry => { const [path, reason = ''] = String(entry).split('\t'); return { name: path.split(/[\\/]/).pop(), path, reason } });
+    // Counts in the title bar: the backlog (manuell and automatisch) and the unsupported files. The table rows come from the server.
+    const rows = p.backlog || [], unsupported = p.unsupported || [];
     $('processingTab').textContent = uiText('processingLabel', { n: rows.length });
     $('unsupportedTab').textContent = uiText('unsupportedLabel', { n: unsupported.length });
-    pipelineRows = { processing: rows, unsupported, error: rescan.error || p.last_error || '' };
+    pipelineRows = { table: p.table || [], error: rescan.error || p.last_error || '' };
     renderPipeline();
   } catch {
     // Status unknown: do not guess about Ollama, keep it hidden.
@@ -1533,30 +1531,45 @@ async function removeTagAlias(tag) {
   refresh();
 }
 
+// One table: the backlog (manuell, automatisch), unsupported files and the history (erledigt, Fehler). The row's stage is its tooltip.
 function renderPipeline() {
-  const processing = pipelineTab === 'processing';
-  $('tabProcessing').setAttribute('aria-selected', String(processing));
-  $('tabUnsupported').setAttribute('aria-selected', String(!processing));
-  // Processing: two lists with a heading each, "Manuell" first. Each row shows name and stage, then the full path as selectable text.
-  const processingRow = r => {
-    const li = document.createElement('li'), name = document.createElement('span'), path = document.createElement('span');
-    li.className = 'pipeline-row pipeline-stacked'; name.className = 'pipeline-name'; path.className = 'pipeline-path';
-    name.textContent = r.name + ' · ' + r.stage; path.textContent = r.path; li.append(name, path); return li;
-  };
-  const rows = processing ? [['manual', 'pipelineHeadingManual'], ['automatic', 'pipelineHeadingAutomatic']].flatMap(([list, heading]) => {
-    const head = document.createElement('li'), listed = pipelineRows.processing.filter(r => r.list === list);
-    head.className = 'pipeline-heading'; head.textContent = uiText(heading);
-    const items = listed.length ? listed.map(processingRow) : [Object.assign(document.createElement('li'), { className: 'pipeline-empty', textContent: uiText('pipelineEmpty') })];
-    return [head, ...items];
-  }) : pipelineRows.unsupported.map(u => {
-    const li = document.createElement('li'), name = document.createElement('span'), path = document.createElement('span');
-    li.className = 'pipeline-row'; name.className = 'pipeline-name'; path.className = 'pipeline-path';
-    name.textContent = u.name; path.textContent = u.path; li.append(name, path);
-    setTip(li, u.reason ? uiText('unsupportedReason', { reason: u.reason }) : u.path); return li;
-  });
-  if (!rows.length) { const li = document.createElement('li'); li.className = 'pipeline-empty'; li.textContent = uiText('emptyUnsupported'); rows.push(li) }
-  $('pipelineList').replaceChildren(...rows);
+  const rows = pipelineRows.table.map(pipelineRow);
+  if (!rows.length) {
+    const tr = document.createElement('tr'), cell = document.createElement('td');
+    cell.colSpan = 3; cell.className = 'pipeline-empty'; cell.textContent = uiText('emptyPipeline'); tr.append(cell); rows.push(tr);
+  }
+  $('pipelineRows').replaceChildren(...rows);
   $('pipelineError').textContent = pipelineRows.error;
+}
+
+function pipelineRow(r) {
+  const tr = document.createElement('tr');
+  tr.append(...[r.name, r.path, r.status].map(text => { const td = document.createElement('td'); td.textContent = text; return td }));
+  setTip(tr, r.list === 'unsupported' && r.stage ? uiText('unsupportedReason', { reason: r.stage }) : r.stage || '');
+  // Rows with a document id (manuell, automatisch in the archive, erledigt) open that document in the list.
+  if (r.id) {
+    tr.className = 'pipeline-clickable'; tr.tabIndex = 0;
+    tr.onclick = () => openPipelineDocument(r.id);
+    tr.onkeydown = e => { if (e.key === 'Enter') openPipelineDocument(r.id) };
+  }
+  return tr;
+}
+
+// Selects the document in the main view right away: the footer closes, the row is selected and scrolled to.
+// A document outside the loaded part of the list is fetched by refresh(), which selects it as well.
+function openPipelineDocument(id) {
+  setPipelineOpen(false);
+  const f = files.find(x => x.id === id);
+  if (f) {
+    openFile(f);
+    document.querySelector('#files .file.active')?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  state.selected = null;  // refresh() prefers the current selection, so the requested document must replace it first
+  state.requestedDocument = id;
+  if (!state.preview) setPreview(true, false);
+  syncUrl(true);
+  refresh();
 }
 
 function setPipelineOpen(open) {
@@ -1571,9 +1584,6 @@ function setPipelineOpen(open) {
 
 function togglePipeline() { setPipelineOpen(!$('pipeline').classList.contains('open')) }
 
-// A tab opens the footer on that tab; a click on the rest of the title bar toggles it and keeps the last tab.
-function selectPipelineTab(tab) { pipelineTab = tab; renderPipeline(); setPipelineOpen(true) }
-
 $('sidebarToggle').onclick = () => setSidebar(root.classList.contains('sidebar-closed'));
 $('sidebarScrim').onclick = () => setSidebar(false);
 $('previewToggle').onclick = () => {
@@ -1582,9 +1592,8 @@ $('previewToggle').onclick = () => {
   if (f) openFile(f);
 };
 $('closePreview').onclick = () => setPreview(false);
-$('footerTitle').onclick = e => { if (!e.target.closest('[data-tab]')) togglePipeline() };
+$('footerTitle').onclick = () => togglePipeline();
 $('footerTitle').onkeydown = e => { if (e.target === $('footerTitle') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); togglePipeline() } };
-document.querySelectorAll('[data-tab]').forEach(b => { b.onclick = e => { e.stopPropagation(); selectPipelineTab(b.dataset.tab) } });
 $('query').oninput = e => { state.q = e.target.value.trim(); syncUrl(); clearTimeout(timer); timer = setTimeout(refresh, 250) };
 $('tagSearch').oninput = () => { renderTags(visibleTags); saveFilters() };
 $('tagAliasSearch').oninput = renderTagAliases;

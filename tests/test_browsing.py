@@ -405,6 +405,19 @@ class BrowsingTests(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertEqual(actions_html.count('class="button'), 6)  # Pause, re-scan, stop, re-classify stop, tag review, re-classify
 
+    def test_footer_title_is_the_only_toggle_and_has_no_section_jumps(self):
+        html = self.client.get("/").get_data(as_text=True)
+        footer = html[html.index('<footer class="statusbar">'):html.index('</footer>')]
+        title = footer[footer.index('id="footerTitle"'):footer.index('class="footer-actions"')]
+        self.assertNotIn("<button", title)  # the counters are plain text: one click on the footer title toggles the footer
+        self.assertNotIn("data-tab", footer); self.assertNotIn("status-tab", html)
+        js = self.client.get("/static/js/app.js").get_data(as_text=True)
+        self.assertIn("$('footerTitle').onclick = () => togglePipeline();", js)
+        self.assertIn("$('pipelineToggle').onclick = togglePipeline;", js)
+        for name in ("selectPipelineTab", "pipelineTab", "tabProcessing", "tabUnsupported", "pipelineList"): self.assertNotIn(name, js)
+        self.assertIn("tr.onclick = () => openPipelineDocument(r.id);", js)
+        self.assertIn("setPipelineOpen(false);\n  const f = files.find", js)  # a row click closes the footer
+
     def test_js_has_no_global_t_and_first_run_check_fails_soft(self):
         import re
         root = Path(__file__).resolve().parents[1] / "static" / "js"

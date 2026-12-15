@@ -198,6 +198,25 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(3, len({item["path"] for item in backlog}))  # the manual-text document is listed once, in the manual list
         self.doggs.MANUAL_QUEUE.clear()
 
+    def test_footer_table_shows_backlog_unsupported_and_finished_documents_with_ids(self):
+        self.at(DAY)
+        self.doggs.PIPELINE_HISTORY.clear(); self.addCleanup(self.doggs.PIPELINE_HISTORY.clear)
+        self.doggs.process_file(self.text_pdf("auto.pdf", text="Allianz Hausrat automatisch " * 6))  # archived, waits for the night run
+        self.doggs.process_file(self.text_pdf("done.pdf", text="Allianz Hausrat erledigt " * 6))
+        auto_row, done_row = (next(row for row in self.rows() if name in row["stored_path"]) for name in ("auto", "done"))
+        self.doggs.mutate_row(done_row["id"], lambda item: item.update(llm_status=""))  # not pending: only the manual request classifies it
+        (self.root / "incoming" / "notes.xyz").write_text("not a document")
+        with patch.object(self.doggs.shutil, "which", return_value="/usr/bin/claude"):
+            self.doggs.run_reclassify([done_row["id"]])  # finished: leaves the manual queue, stays in the table as history
+        self.assertEqual([], self.doggs.MANUAL_QUEUE)
+        self.doggs.STATUS_CACHE["payload"] = None
+        table = self.client.get("/api/status").get_json()["pipeline"]["table"]
+        self.assertEqual(("automatisch", auto_row["id"]), next((item["status"], item["id"]) for item in table if item["id"] == auto_row["id"]))
+        self.assertEqual(("erledigt", done_row["id"]), next((item["status"], item["id"]) for item in table if item["id"] == done_row["id"]))
+        self.assertEqual(1, sum(1 for item in table if item["id"] == done_row["id"]))  # one row per document
+        self.assertEqual(("notes.xyz", "nicht unterstützt", ""), next((item["name"], item["status"], item["id"]) for item in table if item["name"] == "notes.xyz"))
+        self.assertEqual(["automatisch", "nicht unterstützt", "erledigt"], [item["status"] for item in table])  # backlog, unsupported files, then history
+
     def test_manual_request_during_automatic_run_is_queued_and_starts_without_window(self):
         self.at(DAY)  # 14:00: outside the night window the whole time
         self.doggs.process_file(self.text_pdf("auto.pdf", text="Allianz Hausrat automatisch " * 6))  # pending: for the night run
