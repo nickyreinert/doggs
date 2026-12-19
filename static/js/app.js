@@ -1088,11 +1088,13 @@ async function removeSelectedDocument() {
 let pipelineRows = { table: [], error: '' };
 
 async function refreshStatus() {
+  let s;
   try {
     // A hung or failing request must end in "Status unavailable", never leave "Loading status…" on screen.
     const response = await fetch('/api/status', { signal: AbortSignal.timeout(6000) });
     if (!response.ok) throw new Error('HTTP ' + response.status);
-    const s = await response.json(), p = s.pipeline;
+    s = await response.json();
+    const p = s.pipeline;
     documentCount = s.document_count || 0;
     // "Search: Ollama" is shown only when Ollama is enabled for search (AI_MODE ollama); otherwise the item is hidden.
     $('ollamaItem').hidden = !s.embeddings_enabled;
