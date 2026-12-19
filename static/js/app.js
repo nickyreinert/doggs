@@ -1532,19 +1532,156 @@ async function removeTagAlias(tag) {
 }
 
 // One table: the backlog (manuell, automatisch), unsupported files and the history (erledigt, Fehler). The row's stage is its tooltip.
+// Sorting and the status filter of the table run in the browser over the rows of the status payload (one table, no paging).
+// The view state lives here, so the 2 s status refresh keeps it. sort: { key, dir } with dir 1 (ascending) or -1; null keeps
+// the server order. status: the chosen status values (empty = all). The quick bar and the Status filter menu share it.
+const pipelineView = { sort: null, status: new Set() };
+const PIPELINE_SORT_VALUE = {
+  name: r => r.name,
+  path: r => r.path,
+  status: r => r.status,
+  added: r => { const t = Date.parse(r.added_at || ''); return Number.isNaN(t) ? null : t },
+};
+
+function pipelineStatusCounts() {
+  const counts = new Map();
+  pipelineRows.table.forEach(r => counts.set(r.status, (counts.get(r.status) || 0) + 1));
+  return counts;
+}
+
+// Values offered by the quick bar and the menu: every status in the data, plus the chosen ones so they can be unchecked.
+function pipelineStatusValues(counts) {
+  return [...new Set([...counts.keys(), ...pipelineView.status])];
+}
+
+function visiblePipelineRows() {
+  const rows = pipelineView.status.size ? pipelineRows.table.filter(r => pipelineView.status.has(r.status)) : pipelineRows.table;
+  const sort = pipelineView.sort;
+  if (!sort) return rows;
+  const value = PIPELINE_SORT_VALUE[sort.key], missing = v => v == null || v === '';
+  return [...rows].sort((a, b) => {
+    const x = value(a), y = value(b);
+    if (missing(x) || missing(y)) return (missing(x) ? 1 : 0) - (missing(y) ? 1 : 0);  // rows without a value stay last in both directions
+    const c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'de', { numeric: true, sensitivity: 'base' });
+    return c * sort.dir;
+  });
+}
+
+// Quick bar above the table: "Alle" plus one chip per status. The chips are rebuilt only when the set of values changes,
+// so a click or the periodic refresh does not move the focus.
+function renderPipelineQuick(counts) {
+  const box = $('pipelineQuick'), values = pipelineStatusValues(counts), total = pipelineRows.table.length;
+  const signature = values.join('\n');
+  if (box.dataset.signature !== signature) {
+    box.dataset.signature = signature;
+    const chip = value => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'facet-item'; b.dataset.value = value;
+      b.innerHTML = '<span class="facet-label"></span><span class="count"></span>';
+      b.querySelector('.facet-label').textContent = value === '' ? uiText('pipelineAll') : value;
+      b.onclick = () => pipelineToggleStatus(value);
+      return b;
+    };
+    box.replaceChildren(chip(''), ...values.map(chip));
+  }
+  for (const b of box.children) {
+    const value = b.dataset.value, active = value === '' ? !pipelineView.status.size : pipelineView.status.has(value);
+    b.classList.toggle('selected', active);
+    b.classList.toggle('zero', value !== '' && !counts.get(value));
+    b.setAttribute('aria-pressed', String(active));
+    b.querySelector('.count').textContent = value === '' ? total : counts.get(value) || 0;
+  }
+}
+
+function pipelineToggleStatus(value) {
+  if (value === '') pipelineView.status.clear();
+  else if (pipelineView.status.has(value)) pipelineView.status.delete(value);
+  else pipelineView.status.add(value);
+  renderPipeline();
+}
+
+// Status filter menu: one checkbox per status value, built when it opens.
+function buildPipelineMenu() {
+  const menu = $('pipelineMenu'), counts = pipelineStatusCounts();
+  const items = pipelineStatusValues(counts).map(value => {
+    const label = document.createElement('label'), box = document.createElement('input'), text = document.createElement('span'), count = document.createElement('span');
+    box.type = 'checkbox'; box.checked = pipelineView.status.has(value);
+    box.onchange = () => pipelineToggleStatus(value);
+    text.textContent = value; count.className = 'count'; count.textContent = counts.get(value) || 0;
+    label.append(box, text, count);
+    return label;
+  });
+  const all = document.createElement('button');
+  all.type = 'button'; all.className = 'pipeline-menu-all'; all.textContent = uiText('pipelineMenuAll');
+  all.onclick = () => { pipelineView.status.clear(); renderPipeline(); buildPipelineMenu(); };
+  menu.replaceChildren(all, ...items);
+}
+
+function openPipelineMenu() {
+  const menu = $('pipelineMenu'), button = $('pipelineStatusFilter'), r = button.getBoundingClientRect();
+  buildPipelineMenu();
+  // The footer sits at the bottom of the window, so the menu opens upwards from the button.
+  menu.style.left = Math.max(8, r.left) + 'px';
+  menu.style.bottom = (innerHeight - r.top + 6) + 'px';
+  menu.hidden = false;
+  button.setAttribute('aria-expanded', 'true');
+  menu.querySelector('input, button')?.focus();
+}
+
+function closePipelineMenu(focusButton = false) {
+  const menu = $('pipelineMenu'), button = $('pipelineStatusFilter');
+  if (menu.hidden) return;
+  menu.hidden = true;
+  button.setAttribute('aria-expanded', 'false');
+  if (focusButton) button.focus();
+}
+
+function renderPipelineHeaders() {
+  const sort = pipelineView.sort;
+  document.querySelectorAll('.pipeline-table .pipeline-sort').forEach(button => {
+    const active = sort?.key === button.dataset.sort;
+    button.closest('th').setAttribute('aria-sort', active ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none');
+  });
+  $('pipelineStatusFilter').classList.toggle('active', pipelineView.status.size > 0);
+}
+
+// Times are UTC ISO strings from the server; they are shown in the browser's time zone.
+function formatPipelineTime(iso) {
+  const t = Date.parse(iso || '');
+  return Number.isNaN(t) ? '–' : new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
 function renderPipeline() {
-  const rows = pipelineRows.table.map(pipelineRow);
+  renderPipelineQuick(pipelineStatusCounts());
+  const rows = visiblePipelineRows().map(pipelineRow);
   if (!rows.length) {
     const tr = document.createElement('tr'), cell = document.createElement('td');
-    cell.colSpan = 3; cell.className = 'pipeline-empty'; cell.textContent = uiText('emptyPipeline'); tr.append(cell); rows.push(tr);
+    cell.colSpan = 4; cell.className = 'pipeline-empty';
+    cell.textContent = pipelineRows.table.length ? uiText('pipelineNoMatch') : uiText('emptyPipeline');
+    tr.append(cell); rows.push(tr);
   }
   $('pipelineRows').replaceChildren(...rows);
+  renderPipelineHeaders();
   $('pipelineError').textContent = pipelineRows.error;
 }
 
+// Header clicks: a new column sorts ascending (the date descending, newest first); a second click reverses the order.
+document.querySelector('.pipeline-table thead').onclick = e => {
+  const button = e.target.closest('.pipeline-sort');
+  if (!button) return;
+  const key = button.dataset.sort, sort = pipelineView.sort;
+  pipelineView.sort = sort?.key === key ? { key, dir: -sort.dir } : { key, dir: key === 'added' ? -1 : 1 };
+  renderPipeline();
+};
+$('pipelineStatusFilter').onclick = () => { if ($('pipelineMenu').hidden) openPipelineMenu(); else closePipelineMenu(true) };
+$('pipelineMenu').onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); closePipelineMenu(true) } };
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#pipelineMenu, #pipelineStatusFilter')) closePipelineMenu() });
+$('pipeline').addEventListener('scroll', () => closePipelineMenu());
+window.addEventListener('resize', () => closePipelineMenu());
+
 function pipelineRow(r) {
   const tr = document.createElement('tr');
-  tr.append(...[r.name, r.path, r.status].map(text => { const td = document.createElement('td'); td.textContent = text; return td }));
+  tr.append(...[r.name, r.path, r.status, formatPipelineTime(r.added_at)].map(text => { const td = document.createElement('td'); td.textContent = text; return td }));
   setTip(tr, r.list === 'unsupported' && r.stage ? uiText('unsupportedReason', { reason: r.stage }) : r.stage || '');
   // Rows with a document id (manuell, automatisch in the archive, erledigt) open that document in the list.
   if (r.id) {
@@ -1573,6 +1710,7 @@ function openPipelineDocument(id) {
 }
 
 function setPipelineOpen(open) {
+  if (!open) closePipelineMenu();
   $('pipeline').classList.toggle('open', open);
   root.classList.toggle('pipeline-open', open);
   $('footerTitle').setAttribute('aria-expanded', String(open));

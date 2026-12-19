@@ -200,10 +200,18 @@
   </div>
   <div class="pipeline" id="pipeline">
     <!-- Column names and status values are German by request. Rows with a document open it in the list. -->
+    <!-- Quick filter by status (above the table). Sorting and filtering run in the browser over the rows of the status payload. -->
+    <div class="pipeline-quick facet-inline" id="pipelineQuick" role="group" aria-label="Status filtern"></div>
     <table class="pipeline-table" id="pipelineTable">
-      <thead><tr><th scope="col">Dateiname</th><th scope="col">Pfad</th><th scope="col">Status</th></tr></thead>
+      <thead><tr>
+        <th scope="col" aria-sort="none"><button type="button" class="pipeline-sort" data-sort="name">Dateiname<span class="sort-mark" aria-hidden="true"></span></button></th>
+        <th scope="col" aria-sort="none"><button type="button" class="pipeline-sort" data-sort="path">Pfad<span class="sort-mark" aria-hidden="true"></span></button></th>
+        <th scope="col" aria-sort="none"><span class="pipeline-head"><button type="button" class="pipeline-sort" data-sort="status">Status<span class="sort-mark" aria-hidden="true"></span></button><button type="button" class="pipeline-filter" id="pipelineStatusFilter" aria-haspopup="true" aria-expanded="false" aria-controls="pipelineMenu" aria-label="Status filtern" data-tip="Show only the chosen status values"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></span></th>
+        <th scope="col" aria-sort="none"><button type="button" class="pipeline-sort" data-sort="added">hinzugefügt am<span class="sort-mark" aria-hidden="true"></span></button></th>
+      </tr></thead>
       <tbody id="pipelineRows"></tbody>
     </table>
+    <div class="pipeline-menu" id="pipelineMenu" role="group" aria-label="Status filtern" hidden></div>
     <div class="pipeline-error" id="pipelineError"></div>
   </div>
 </footer>

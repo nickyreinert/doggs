@@ -1532,7 +1532,8 @@ def needs_ocr(path, row=None):
 def record_history(name, path, status, row_id="", list_name="automatic", stage=""):
     """Append a finished, failed or unsupported document to the footer table's history (bounded, newest last)."""
     with HISTORY_LOCK:
-        PIPELINE_HISTORY.append({"id": row_id or "", "name": name, "path": str(path), "stage": stage, "list": list_name, "status": status})
+        PIPELINE_HISTORY.append({"id": row_id or "", "name": name, "path": str(path), "stage": stage, "list": list_name, "status": status,
+                                 "recorded_at": datetime.now(UTC).isoformat(timespec="seconds")})
         del PIPELINE_HISTORY[:-PIPELINE_HISTORY_MAX]
 
 def manual_backlog(rows):
@@ -1575,10 +1576,20 @@ def automatic_backlog(incoming, rows, seen):
             add(Path(row.get("stored_path", "")).name, str(file_path_for_row(row)), "wartet auf Klassifizierung", row["id"])
     return out
 
-def pipeline_table(backlog, unsupported):
+def added_at(item, rows_by_id):
+    """When the document was added, as UTC ISO time for the "hinzugefügt am" column. An archived document uses its
+    stored created_at; an inbox or unsupported file has no stored time yet, so its file time (mtime) is the closest
+    proxy; a history entry whose file has moved on (e.g. to the error folder) uses the time it was recorded."""
+    row = rows_by_id.get(item.get("id") or "")
+    if row and row.get("created_at"): return row["created_at"]
+    try: return datetime.fromtimestamp(Path(item["path"]).stat().st_mtime, UTC).isoformat(timespec="seconds")
+    except OSError: return item.get("recorded_at", "")
+
+def pipeline_table(backlog, unsupported, rows=()):
     """Rows of the footer table: the backlog (manuell, automatisch), the unsupported files, then the history newest first.
-    A path is listed once; the current state wins over the history entry for the same file."""
-    table = list(backlog)
+    A path is listed once; the current state wins over the history entry for the same file. Each row carries added_at."""
+    rows_by_id = {row["id"]: row for row in rows}
+    table = [dict(item) for item in backlog]
     for entry in unsupported:
         path, _, reason = str(entry).partition("\t")
         table.append({"id": "", "name": Path(path).name, "path": path, "stage": reason, "list": "unsupported", "status": "nicht unterstützt"})
@@ -1587,6 +1598,7 @@ def pipeline_table(backlog, unsupported):
     for item in reversed(history):
         if item["path"] in seen: continue
         seen.add(item["path"]); table.append(dict(item))
+    for item in table: item["added_at"] = added_at(item, rows_by_id)
     return table
 
 def safe_mtime(path):
@@ -2346,7 +2358,7 @@ def api_status():
     rows = read_rows()
     manual = manual_backlog(rows)
     backlog = manual + automatic_backlog(listed, rows, {item["path"] for item in manual})
-    table = pipeline_table(backlog, unsupported)  # the footer's single table: backlog, unsupported files, history
+    table = pipeline_table(backlog, unsupported, rows)  # the footer's single table: backlog, unsupported files, history
     payload = {
         **live_status_fields(),
         "ollama_connected": connected,

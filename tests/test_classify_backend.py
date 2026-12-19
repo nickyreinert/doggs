@@ -179,7 +179,7 @@ class ClassifyBackendTests(unittest.TestCase):
         german = __import__("re").compile(r"[äöüÄÖÜß]|\b(Dokumente?n?|Neu klassifizieren|Schließen|Abbrechen|Strg|Datei|Duplikate?|Einstellungen|Kompakt|Spalten|ausführen|neu einlesen)\b")
         for rel in ("templates/index.html", "static/js/app.js", "static/js/i18n.js", "static/js/reclassify.js", "static/js/tooltip.js"):
             for number, line in enumerate((root / rel).read_text(encoding="utf-8").splitlines(), 1):
-                if __import__("re").search(r"Tag-Prüfung|Volltext|PromptHint|promptResetButton|reviewPrompt|claudeMetadataPrompt|pipelineHeading|pipelineEmpty", line): continue  # German Haiku prompt settings and Processing list labels (Manuell, Automatisch), by request
+                if __import__("re").search(r"Tag-Prüfung|Volltext|PromptHint|promptResetButton|reviewPrompt|claudeMetadataPrompt|pipelineHeading|pipelineEmpty|pipelineNoMatch|hinzugefügt am", line): continue  # German Haiku prompt settings and Processing table labels (Manuell, Automatisch, hinzugefügt am, no-match text), by request
                 self.assertIsNone(german.search(line), f"German UI text in {rel}:{number}: {line[:100]}")
 
 
